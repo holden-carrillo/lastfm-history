@@ -1,0 +1,10 @@
+# Secrets
+.env
+
+# Exported data (your personal listening history)
+data/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
