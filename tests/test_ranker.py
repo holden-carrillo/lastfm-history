@@ -1,4 +1,4 @@
-"""Tests for the album ranker: pool, quartiles, models, storage, pairing."""
+"""Tests for the album ranker: pool, deciles, models, storage, pairing."""
 
 import random
 import sys
@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import listenbrainz_export as lb  # noqa: E402
 import urllib.error  # noqa: E402
 
-from ranker.albums import album_key, load_albums, quartiles  # noqa: E402
+from ranker.albums import album_key, buckets, load_albums  # noqa: E402
 from ranker.metadata import YearCache, YearFetcher, fetch_release_date  # noqa: E402
 from ranker.models import BradleyTerry, Elo  # noqa: E402
 from ranker.server import Ranker  # noqa: E402
@@ -52,9 +52,14 @@ class AlbumPoolTests(TmpCase):
         self.assertEqual(albums[0].artist, "Artist 7")  # most common spelling kept
         self.assertEqual(albums[0].plays, 120)  # upper-case variants merged
 
-    def test_quartiles_are_equal_sized(self):
-        self.assertEqual(quartiles(list(range(8))), [1, 1, 2, 2, 3, 3, 4, 4])
-        self.assertEqual(sorted(set(quartiles(list(range(405))))), [1, 2, 3, 4])
+    def test_buckets_are_equal_sized(self):
+        self.assertEqual(buckets(list(range(8)), 4), [1, 1, 2, 2, 3, 3, 4, 4])
+        b = buckets(list(range(405)), 10)
+        self.assertEqual(sorted(set(b)), list(range(1, 11)))
+        self.assertTrue(all(40 <= b.count(d) <= 41 for d in range(1, 11)))
+        # small pools get fewer buckets, each with at least two albums
+        small = buckets(list(range(7)), 10)
+        self.assertTrue(all(small.count(d) >= 2 for d in set(small)))
 
     def test_album_key_normalises(self):
         self.assertEqual(album_key(" The  Band ", "Music From Big Pink"),
@@ -99,35 +104,39 @@ class RankerTests(TmpCase):
         self.r = Ranker(self.dir / "l.db", self.store, BradleyTerry(), 50, self.years,
                         random.Random(1))
 
-    def test_pairs_share_a_rating_quartile(self):
+    def _deciles(self):
+        _, _, _, _, decile_of = self.r._snapshot(None, None)
+        return decile_of
+
+    def test_pairs_share_a_rating_decile(self):
+        self.r.rng = random.Random(2)
         for _ in range(100):
             p = self.r.next_pair()
-            self.assertEqual(p["a"]["quartile"], p["b"]["quartile"])
-            self.assertEqual(p["a"]["quartile"], p["quartile"])
+            d = self._deciles()
+            self.assertEqual(d[p["a"]["key"]], d[p["b"]["key"]])
             self.assertNotEqual(p["a"]["key"], p["b"]["key"])
-        self.assertEqual(self.r.next_pair(quartile=3)["quartile"], 3)
+            self.assertNotIn("quartile", p)
 
-    def test_quartiles_follow_rating_not_plays(self):
+    def test_deciles_follow_rating_not_plays(self):
         # Before any picks, ratings tie and listen count breaks the tie.
         s = self.r.state()
         self.assertEqual(s["albums"][0]["album"], "Album 11")
-        self.assertEqual(s["albums"][0]["quartile"], 1)
-        # Make the least-played album win a lot: it should move into Q1.
         low = next(a for a in s["albums"] if a["album"] == "Album 0")
-        self.assertEqual(low["quartile"], 4)
+        self.assertEqual(self._deciles()[low["key"]], max(self._deciles().values()))
         others = [a for a in s["albums"] if a["key"] != low["key"]]
         for o in others * 2:
             self.store.record(low, o, low["key"], None)
         s = self.r.state()
         self.assertEqual(s["albums"][0]["key"], low["key"])
-        self.assertEqual(s["albums"][0]["quartile"], 1)
+        self.assertEqual(self._deciles()[low["key"]], 1)
 
     def test_vote_is_stored_with_timestamp_and_ranked(self):
         p = self.r.next_pair()
+        drawn_decile = self._deciles()[p["a"]["key"]]
         m = self.r.vote(p["pair_id"], p["b"]["key"])
         self.assertRegex(m["decided_at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
         self.assertEqual(m["winner"], p["b"]["key"])
-        self.assertEqual(m["quartile"], p["quartile"])
+        self.assertEqual(m["decile"], drawn_decile)
         s = self.r.state()
         self.assertEqual(s["total_matchups"], 1)
         self.assertEqual(s["albums"][0]["key"], p["b"]["key"])
@@ -196,7 +205,6 @@ class RankerTests(TmpCase):
         s = self.r.state(year_from=1995, year_to=1999)
         self.assertEqual(len(s["albums"]), 5)
         self.assertTrue(all(1995 <= a["year"] <= 1999 for a in s["albums"]))
-        self.assertEqual(sorted(a["quartile"] for a in s["albums"]), [1, 1, 2, 3, 4])
         for _ in range(30):
             p = self.r.next_pair(year_from=1995, year_to=1999)
             self.assertTrue(1995 <= p["a"]["year"] <= 1999)

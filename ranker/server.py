@@ -21,7 +21,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from .albums import Album, load_albums, quartiles
+from .albums import Album, buckets, load_albums
 from .metadata import YearCache, YearFetcher
 from .models import BASE, MODELS, RatingModel, get_model
 from .store import COLUMNS, MatchupStore
@@ -44,9 +44,9 @@ def score(rating: float, average: float) -> float:
 class Ranker:
     """Album pool + matchup store + rating model. Thread-safe via one lock.
 
-    Quartiles are by current rating (ties broken by listen count), computed
-    within whatever year filter is active, so a matchup is always between
-    albums you currently rate about the same.
+    Matchups are drawn within a rating decile (ties broken by listen count),
+    computed within whatever year filter is active, so a matchup is always
+    between albums you currently rate about the same.
     """
 
     def __init__(self, listens_db: Path, store: MatchupStore, model: RatingModel,
@@ -81,7 +81,7 @@ class Ranker:
     # -- core computation ----------------------------------------------------
     def _snapshot(self, year_from: int | None, year_to: int | None):
         """Ratings for everything, and the filtered pool sorted by rating with
-        its quartiles. Returns (history, ratings, records, pool, quartile_of)."""
+        its deciles. Returns (history, ratings, records, pool, decile_of)."""
         removed = self.store.removed_keys()
         albums = {k: a for k, a in self.albums().items() if k not in removed}
         # Matchups with a removed album are left out entirely. Matchups whose
@@ -110,33 +110,27 @@ class Ranker:
         pool = [a for a in albums.values() if keep(a)]
         pool.sort(key=lambda a: (-ratings.get(a.key, BASE), -a.plays,
                                  a.artist.casefold(), a.album.casefold()))
-        quartile_of = {a.key: q for a, q in zip(pool, quartiles(pool))}
-        return history, ratings, records, pool, quartile_of
+        decile_of = {a.key: d for a, d in zip(pool, buckets(pool, 10))}
+        return history, ratings, records, pool, decile_of
 
-    def _album_json(self, a: Album, ratings, records, quartile_of) -> dict:
+    def _album_json(self, a: Album, ratings, records) -> dict:
         d = a.to_json()
         d["year"] = self.year(a)
         r = ratings.get(a.key, BASE)
         d["rating"] = round(r, 1)
         d["score"] = round(score(r, self._avg_rating), 2)
         d["wins"], d["losses"] = records.get(a.key, [0, 0])
-        d["quartile"] = quartile_of.get(a.key)
         return d
 
     # -- API -----------------------------------------------------------------
     def state(self, year_from: int | None = None, year_to: int | None = None) -> dict:
         with self.lock:
-            history, ratings, records, pool, quartile_of = self._snapshot(year_from, year_to)
+            history, ratings, records, pool, _ = self._snapshot(year_from, year_to)
             rows = []
             for i, a in enumerate(pool, 1):
-                d = self._album_json(a, ratings, records, quartile_of)
+                d = self._album_json(a, ratings, records)
                 d["rank"] = i
                 rows.append(d)
-            bounds = {}
-            for q in range(1, 5):
-                rs = [d["score"] for d in rows if d["quartile"] == q]
-                if rs:
-                    bounds[q] = [min(rs), max(rs)]
             removed = self.store.removed()
             removed_keys = {r["key"] for r in removed}
             active_albums = [a for k, a in self.albums().items() if k not in removed_keys]
@@ -148,9 +142,6 @@ class Ranker:
                 "decided_at": [m["decided_at"] for m in history],  # for "today" in local time
                 "model": {"name": self.model.name, "description": self.model.description},
                 "min_plays": self.min_plays,
-                "quartiles": {"sizes": {q: sum(1 for d in rows if d["quartile"] == q)
-                                        for q in range(1, 5)},
-                              "scores": bounds},
                 "years": {
                     "min": min(all_years, default=None), "max": max(all_years, default=None),
                     "known": len(all_years),
@@ -161,16 +152,13 @@ class Ranker:
                 "recent": history[::-1][:15],
             }
 
-    def next_pair(self, quartile: int | None = None, year_from: int | None = None,
-                  year_to: int | None = None) -> dict:
+    def next_pair(self, year_from: int | None = None, year_to: int | None = None) -> dict:
         with self.lock:
-            history, ratings, records, pool, quartile_of = self._snapshot(year_from, year_to)
+            history, ratings, records, pool, decile_of = self._snapshot(year_from, year_to)
             groups: dict[int, list[Album]] = {}
             for a in pool:
-                groups.setdefault(quartile_of[a.key], []).append(a)
+                groups.setdefault(decile_of[a.key], []).append(a)
             eligible = [q for q, g in groups.items() if len(g) >= 2]
-            if quartile is not None:
-                eligible = [q for q in eligible if q == quartile]
             if not eligible:
                 raise LookupError("Not enough albums for a matchup with these filters.")
             q = self.rng.choice(eligible)
@@ -193,16 +181,16 @@ class Ranker:
             if self.rng.random() < 0.5:
                 a, b = b, a
             pair_id = secrets.token_hex(8)
-            self._issued[pair_id] = {"a": a, "b": b, "quartile": q}
+            self._issued[pair_id] = {"a": a, "b": b, "decile": q}
             while len(self._issued) > ISSUED_PAIRS_KEPT:
                 self._issued.popitem(last=False)
-            return {"pair_id": pair_id, "quartile": q,
-                    "a": self._album_json(a, ratings, records, quartile_of),
-                    "b": self._album_json(b, ratings, records, quartile_of)}
+            return {"pair_id": pair_id,
+                    "a": self._album_json(a, ratings, records),
+                    "b": self._album_json(b, ratings, records)}
 
     def vote(self, pair_id: str, winner: str) -> dict:
         """Record a pick for a pair this server drew (so both albums are
-        guaranteed to have shared a quartile when shown)."""
+        guaranteed to have shared a decile when shown)."""
         with self.lock:
             pair = self._issued.pop(pair_id, None)
             if pair is None:
@@ -213,7 +201,7 @@ class Ranker:
             if winner not in (a.key, b.key):
                 self._issued[pair_id] = pair
                 raise ValueError("Winner must be one of the two albums")
-            return self.store.record(a.to_json(), b.to_json(), winner, pair["quartile"])
+            return self.store.record(a.to_json(), b.to_json(), winner, pair["decile"])
 
     def remove_album(self, key: str) -> dict:
         with self.lock:
@@ -280,9 +268,7 @@ def make_handler(ranker: Ranker):
                 elif url.path == "/api/state":
                     self._json(ranker.state(*_years(url.query)))
                 elif url.path == "/api/next":
-                    q = parse_qs(url.query).get("quartile", [""])[0]
-                    self._json(ranker.next_pair(int(q) if q in ("1", "2", "3", "4") else None,
-                                                *_years(url.query)))
+                    self._json(ranker.next_pair(*_years(url.query)))
                 elif url.path == "/api/matchups.csv":
                     stamp = datetime.now(timezone.utc).strftime("%Y%m%d")
                     self._send(200, ranker.export_csv().encode(), "text/csv; charset=utf-8",

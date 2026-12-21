@@ -81,8 +81,10 @@ def load_albums(db_path: Path, min_plays: int = 50) -> list[Album]:
     return albums
 
 
-def quartiles(ordered: list) -> list[int]:
-    """Quartile (1-4) for each item of an already-sorted list, in four
-    equal-sized groups by position, so ties at a boundary can't unbalance them."""
+def buckets(ordered: list, k: int = 10) -> list[int]:
+    """Bucket (1..k) for each item of an already-sorted list, in k equal-sized
+    groups by position, so ties at a boundary can't unbalance them. Small lists
+    get fewer buckets so every bucket holds at least two items."""
     n = len(ordered)
-    return [1 + (i * 4) // n for i in range(n)]
+    k = max(1, min(k, n // 2))
+    return [1 + (i * k) // n for i in range(n)]

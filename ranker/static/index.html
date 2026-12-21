@@ -102,7 +102,6 @@
   .vs { position: absolute; left: 50%; top: 40%; transform: translate(-50%, -50%); z-index: 3; width: 64px; height: 64px;
     border-radius: 50%; display: grid; place-items: center; background: var(--purple); color: #fff;
     font-family: var(--sans); font-weight: 600; font-size: 20px; box-shadow: 0 0 0 6px var(--bg); }
-  .matchup { margin: -8px 0 -8px; font-family: var(--mono); font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: var(--pink); }
   .vs small { position: absolute; top: 76px; font-family: var(--mono); font-style: normal; font-weight: 400; font-size: 12px;
     letter-spacing: .06em; color: var(--muted); white-space: nowrap; text-align: center; }
   @media (max-width: 700px) { .vs { top: 50%; width: 52px; height: 52px; font-size: 18px; } .vs small { display: none; } }
@@ -179,7 +178,6 @@
 <div class="wrap app">
   <section class="arena">
     <div class="controls">
-      <div class="chips" id="qPick" role="group" aria-label="Quartile to draw from"></div>
       <div class="years">
         <span class="label">Released</span>
         <input id="yFrom" type="number" inputmode="numeric" placeholder="from" aria-label="Released from year">
@@ -191,7 +189,6 @@
       <div class="hint"><kbd>←</kbd> <kbd>→</kbd> pick · <kbd>space</kbd> skip · <kbd>Z</kbd> undo</div>
     </div>
 
-    <p class="matchup" id="vsQ"></p>
     <div class="duel" id="duel">
       <div class="slot">
         <button class="card" id="cardA" aria-label="Pick left album"></button>
@@ -222,7 +219,6 @@
   <aside class="board">
     <h2>Rankings</h2>
     <div class="tools"><input id="search" type="search" placeholder="Search albums or artists" autocomplete="off"></div>
-    <div class="chips" id="qBoard" role="group" aria-label="Filter rankings by quartile"></div>
     <div class="rows" id="rows"></div>
     <div class="model"><span id="modelName"></span><a href="/api/matchups.csv">Export CSV</a></div>
   </aside>
@@ -234,7 +230,7 @@
 const $ = (id) => document.getElementById(id);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 let state = null, pair = null, busy = false;
-let drawQ = null, boardQ = null, prevRanks = null, flashKeys = new Set();
+let prevRanks = null, flashKeys = new Set();
 let yearFrom = null, yearTo = null;
 function yearQuery() {
   const p = new URLSearchParams();
@@ -291,7 +287,7 @@ function fillCard(card, a, keyLabel) {
   meta.append(pill("plays", a.plays.toLocaleString()));
   if (s) {
     meta.append(pill("rank", "#" + s.rank));
-    meta.append(pill("/ 10", s.score.toFixed(2)));
+    meta.append(pill("score", s.score.toFixed(2)));
     meta.append(pill("W–L", `${s.wins}–${s.losses}`));
   }
   card.append(cv, info, meta);
@@ -319,15 +315,10 @@ async function loadState() {
 
 async function nextPair() {
   try {
-    const q = yearQuery();
-    if (drawQ) q.set("quartile", drawQ);
-    pair = await api("/api/next?" + q);
+    pair = await api("/api/next?" + yearQuery());
   } catch (e) { pair = null; toast(e.message); return; }
   fillCard($("cardA"), pair.a, "←");
   fillCard($("cardB"), pair.b, "→");
-  const b = state.quartiles.scores[pair.quartile];
-  $("vsQ").textContent = `Quartile ${pair.quartile} matchup` + (b ? ` · scores ${b[0].toFixed(2)}–${b[1].toFixed(2)}` : "")
-    + (yearFrom || yearTo ? ` · released ${yearFrom || "…"}–${yearTo || "…"}` : "");
 }
 
 async function pick(side) {
@@ -377,32 +368,16 @@ function renderStats() {
   $("undoBtn").disabled = s.total_matchups === 0;
 }
 
-function renderChips(node, current, onPick, withCounts) {
-  node.replaceChildren();
-  for (const q of [null, 1, 2, 3, 4]) {
-    const label = q ? `Q${q}` : "All";
-    const b = el("button", "chip" + (q === current ? " on" : ""), label);
-    if (q && withCounts && state) {
-      const rr = state.quartiles.scores[q];
-      b.title = rr ? `${state.quartiles.sizes[q]} albums scoring ${rr[0].toFixed(2)}–${rr[1].toFixed(2)}` : "empty";
-    }
-    b.addEventListener("click", () => onPick(q));
-    node.append(b);
-  }
-}
-
 function renderBoard() {
-  renderChips($("qBoard"), boardQ, (q) => { boardQ = q; renderBoard(); }, true);
   const term = $("search").value.trim().toLowerCase();
   const rows = $("rows"); rows.replaceChildren();
-  const list = state.albums.filter((a) => (!boardQ || a.quartile === boardQ)
-    && (!term || a.album.toLowerCase().includes(term) || a.artist.toLowerCase().includes(term)));
+  const list = state.albums.filter((a) => (!term || a.album.toLowerCase().includes(term) || a.artist.toLowerCase().includes(term)));
   if (!list.length) { rows.append(el("div", "empty", "No albums match.")); return; }
   const frag = document.createDocumentFragment();
   for (const a of list) {
     const r = el("div", "row" + (flashKeys.has(a.key) ? " flash" : ""));
     const rk = el("div", "rk", String(a.rank));
-    const nm = el("div", "nm"); nm.append(el("div", "a", a.album), el("div", "b", `${a.artist}${a.year ? " · " + a.year : ""} · Q${a.quartile} · ${a.plays} plays`));
+    const nm = el("div", "nm"); nm.append(el("div", "a", a.album), el("div", "b", `${a.artist}${a.year ? " · " + a.year : ""} · ${a.plays} plays`));
     const sc = el("div", "sc"); const rb = el("b", null, a.score.toFixed(2));
     sc.title = `${(a.score * 10).toFixed(0)}% chance to beat an average album (rating ${Math.round(a.rating)})`;
     if (prevRanks && prevRanks[a.key] && prevRanks[a.key] !== a.rank) {
@@ -519,8 +494,6 @@ document.addEventListener("keydown", (e) => {
 
 (async () => {
   try { await loadState(); } catch (e) { toast("Could not reach the ranker server: " + e.message); return; }
-  const onDraw = (q) => { drawQ = q; renderChips($("qPick"), drawQ, onDraw, false); nextPair(); };
-  renderChips($("qPick"), drawQ, onDraw, false);
   await nextPair();
 })();
 </script>

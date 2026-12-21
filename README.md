@@ -94,20 +94,20 @@ python3 -m ranker        # opens http://127.0.0.1:8765
 - **Pool:** every album with at least 50 listens in `data/listens.db`
   (artist + album, compared case-insensitively; listens without an album name
   are skipped). The pool refreshes automatically after you re-run the exporter.
-- **Quartiles:** the pool is sorted by current rating and cut into four
-  equal-sized groups (Q1 = highest rated), so you don't waste picks on obvious
-  mismatches. Before any picks every album is at 1500, so listen count breaks
-  the tie. Both albums in a matchup always come from the same quartile. You
-  can draw from all quartiles or lock to one.
+- **Deciles:** the pool is sorted by current rating and cut into ten
+  equal-sized groups, and both albums in a matchup always come from the same
+  one, so you don't waste picks on obvious mismatches. Deciles are recomputed
+  on every draw (and within any year filter). Before any picks every album
+  ties, so listen count breaks the tie. Deciles aren't shown in the page.
 - **Release years:** on start the server looks up each album's original
   release year on MusicBrainz (about one per second; cached in
   `data/album_meta.db`, so only new albums are looked up later). Filter by
-  decade or a year range; quartiles are then recomputed within that range.
+  decade or a year range; deciles are then recomputed within that range.
   `python3 -m ranker.metadata` fills the cache without starting the page.
-- **Pairing:** random within the quartile, nudged toward albums with fewer
+- **Pairing:** random within the decile, nudged toward albums with fewer
   matchups so everything gets rated, and avoiding pairs you judged recently.
 - **Storage:** each pick is a row in `data/matchups.db` (table `matchups`)
-  with a UTC timestamp, both albums, the winner and the quartile. It is a
+  with a UTC timestamp, both albums, the winner and their shared decile. It is a
   separate file from the exporter's database, and `data/` is gitignored.
   *Export CSV* in the page downloads every matchup.
 - **Ratings:** Bradley-Terry, fitted to all matchups at once, so the order of

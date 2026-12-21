@@ -17,12 +17,13 @@ CREATE TABLE IF NOT EXISTS matchups (
     album_a     TEXT    NOT NULL,          -- album key (artist + album, case-folded)
     album_b     TEXT    NOT NULL,
     winner      TEXT    NOT NULL,          -- equals album_a or album_b
-    quartile    INTEGER,                   -- shared quartile when it was shown
+    quartile    INTEGER,                   -- legacy: shared quartile (early picks only)
     a_artist    TEXT, a_album TEXT,        -- display names, for readability
     b_artist    TEXT, b_album TEXT,
     CHECK (winner IN (album_a, album_b)),
     CHECK (album_a <> album_b)
 );
+-- (decile column is added by MatchupStore for databases made before it existed)
 CREATE INDEX IF NOT EXISTS idx_matchups_time ON matchups (decided_at);
 
 -- Albums taken out of the pool (deluxe editions, singles...). Their matchups
@@ -36,7 +37,7 @@ CREATE TABLE IF NOT EXISTS removed_albums (
 """
 
 COLUMNS = ["id", "decided_at", "album_a", "album_b", "winner", "quartile",
-           "a_artist", "a_album", "b_artist", "b_album"]
+           "a_artist", "a_album", "b_artist", "b_album", "decile"]
 
 
 def _now() -> str:
@@ -49,16 +50,20 @@ class MatchupStore:
         self.conn = sqlite3.connect(path, check_same_thread=False)
         self.conn.row_factory = sqlite3.Row
         self.conn.executescript(SCHEMA)
+        cols = {r[1] for r in self.conn.execute("PRAGMA table_info(matchups)")}
+        if "decile" not in cols:  # shared rating decile when the pair was drawn
+            with self.conn:
+                self.conn.execute("ALTER TABLE matchups ADD COLUMN decile INTEGER")
 
-    def record(self, a: dict, b: dict, winner_key: str, quartile: int | None,
+    def record(self, a: dict, b: dict, winner_key: str, decile: int | None,
                when: datetime | None = None) -> dict:
         when = when or datetime.now(timezone.utc)
         stamp = when.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
         with self.conn:
             cur = self.conn.execute(
-                "INSERT INTO matchups (decided_at, album_a, album_b, winner, quartile, "
+                "INSERT INTO matchups (decided_at, album_a, album_b, winner, decile, "
                 "a_artist, a_album, b_artist, b_album) VALUES (?,?,?,?,?,?,?,?,?)",
-                (stamp, a["key"], b["key"], winner_key, quartile,
+                (stamp, a["key"], b["key"], winner_key, decile,
                  a["artist"], a["album"], b["artist"], b["album"]))
         return self.get(cur.lastrowid)
 
