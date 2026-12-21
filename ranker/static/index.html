@@ -49,6 +49,11 @@
   .chips { display: flex; gap: 6px; background: var(--panel); border: 1px solid var(--line); padding: 4px; border-radius: 999px; }
   .chip { border: 0; background: transparent; padding: 6px 14px; border-radius: 999px; color: var(--muted); font-size: 13px; font-weight: 600; }
   .chip.on { background: var(--text); color: var(--bg); }
+  .years { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .years input { width: 74px; background: var(--panel); border: 1px solid var(--line); border-radius: 999px;
+    padding: 6px 12px; color: var(--text); font: inherit; font-size: 13px; text-align: center; }
+  .years .label { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .08em; }
+  .years .note { font-size: 12px; color: var(--muted); }
   .controls .hint { color: var(--muted); font-size: 12px; margin-left: auto; }
   kbd { font-family: ui-monospace, Menlo, monospace; font-size: 11px; border: 1px solid var(--line);
     border-bottom-width: 2px; border-radius: 5px; padding: 1px 5px; background: var(--panel-2); color: var(--text); }
@@ -159,6 +164,14 @@
   <section class="arena">
     <div class="controls">
       <div class="chips" id="qPick" role="group" aria-label="Quartile to draw from"></div>
+      <div class="years">
+        <span class="label">Released</span>
+        <input id="yFrom" type="number" inputmode="numeric" placeholder="from" aria-label="Released from year">
+        <span class="note">–</span>
+        <input id="yTo" type="number" inputmode="numeric" placeholder="to" aria-label="Released up to year">
+        <div class="chips" id="decades" role="group" aria-label="Decade"></div>
+        <span class="note" id="yNote"></span>
+      </div>
       <div class="hint"><kbd>←</kbd> <kbd>→</kbd> pick &nbsp; <kbd>space</kbd> skip &nbsp; <kbd>Z</kbd> undo</div>
     </div>
 
@@ -195,6 +208,13 @@ const $ = (id) => document.getElementById(id);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 let state = null, pair = null, busy = false;
 let drawQ = null, boardQ = null, prevRanks = null, flashKeys = new Set();
+let yearFrom = null, yearTo = null;
+function yearQuery() {
+  const p = new URLSearchParams();
+  if (yearFrom) p.set("year_from", yearFrom);
+  if (yearTo) p.set("year_to", yearTo);
+  return p;
+}
 
 function el(tag, cls, text) {
   const e = document.createElement(tag);
@@ -239,6 +259,7 @@ function fillCard(card, a, keyLabel) {
   const meta = el("div", "meta");
   const s = state && state.albums.find((x) => x.key === a.key);
   const pill = (label, val) => { const p = el("span", "pill"); p.append(el("b", null, val), " " + label); return p; };
+  if (a.year) meta.append(pill("", String(a.year)));
   meta.append(pill("plays", a.plays.toLocaleString()));
   if (s) {
     meta.append(pill("rank", "#" + s.rank));
@@ -265,23 +286,25 @@ async function api(path, body) {
 
 async function loadState() {
   const old = state;
-  state = await api("/api/state");
+  state = await api("/api/state?" + yearQuery());
   if (old) {
     prevRanks = Object.fromEntries(old.albums.map((a) => [a.key, a.rank]));
   }
-  renderStats(); renderBoard(); renderRecent();
+  renderStats(); renderBoard(); renderRecent(); renderYears();
   $("modelName").textContent = state.model.description;
   return old;
 }
 
 async function nextPair() {
   try {
-    pair = await api("/api/next" + (drawQ ? `?quartile=${drawQ}` : ""));
-  } catch (e) { toast(e.message); return; }
+    const q = yearQuery();
+    if (drawQ) q.set("quartile", drawQ);
+    pair = await api("/api/next?" + q);
+  } catch (e) { pair = null; toast(e.message); return; }
   fillCard($("cardA"), pair.a, "←");
   fillCard($("cardB"), pair.b, "→");
-  const b = state.quartiles.plays[pair.quartile];
-  $("vsQ").textContent = `Q${pair.quartile}` + (b ? ` · ${b[0]}–${b[1]} plays` : "");
+  const b = state.quartiles.ratings[pair.quartile];
+  $("vsQ").textContent = `Q${pair.quartile}` + (b ? ` · ${Math.round(b[0])}–${Math.round(b[1])}` : "");
   setAmbient(pair.a, pair.b);
 }
 
@@ -292,7 +315,7 @@ async function pick(side) {
   $(side === "a" ? "cardA" : "cardB").className = "card win";
   $(side === "a" ? "cardB" : "cardA").className = "card lose";
   try {
-    await api("/api/vote", { a: pair.a.key, b: pair.b.key, winner: win.key });
+    await api("/api/vote", { pair_id: pair.pair_id, winner: win.key });
     const old = await loadState();
     flashKeys = new Set([win.key, lose.key]); renderBoard();
     if (old) {
@@ -324,7 +347,8 @@ function renderStats() {
   const s = state, rated = s.albums.filter((a) => a.wins + a.losses > 0).length;
   const today = new Date().toDateString();
   $("sMatch").textContent = s.total_matchups.toLocaleString();
-  $("sPool").textContent = s.albums.length.toLocaleString();
+  $("sPool").textContent = s.albums.length === s.pool_size ? s.pool_size.toLocaleString()
+    : `${s.albums.length} / ${s.pool_size}`;
   $("sCover").textContent = s.albums.length ? Math.round((100 * rated) / s.albums.length) + "%" : "0%";
   $("sToday").textContent = s.decided_at.filter((t) => new Date(t).toDateString() === today).length.toLocaleString();
   $("undoBtn").disabled = s.total_matchups === 0;
@@ -336,8 +360,8 @@ function renderChips(node, current, onPick, withCounts) {
     const label = q ? `Q${q}` : "All";
     const b = el("button", "chip" + (q === current ? " on" : ""), label);
     if (q && withCounts && state) {
-      const pl = state.quartiles.plays[q];
-      b.title = pl ? `${state.quartiles.sizes[q]} albums, ${pl[0]}–${pl[1]} plays` : "empty";
+      const rr = state.quartiles.ratings[q];
+      b.title = rr ? `${state.quartiles.sizes[q]} albums rated ${Math.round(rr[0])}–${Math.round(rr[1])}` : "empty";
     }
     b.addEventListener("click", () => onPick(q));
     node.append(b);
@@ -355,7 +379,7 @@ function renderBoard() {
   for (const a of list) {
     const r = el("div", "row" + (flashKeys.has(a.key) ? " flash" : ""));
     const rk = el("div", "rk", String(a.rank));
-    const nm = el("div", "nm"); nm.append(el("div", "a", a.album), el("div", "b", `${a.artist} · Q${a.quartile} · ${a.plays} plays`));
+    const nm = el("div", "nm"); nm.append(el("div", "a", a.album), el("div", "b", `${a.artist}${a.year ? " · " + a.year : ""} · Q${a.quartile} · ${a.plays} plays`));
     const sc = el("div", "sc"); const rb = el("b", null, String(Math.round(a.rating)));
     if (prevRanks && prevRanks[a.key] && prevRanks[a.key] !== a.rank) {
       const diff = prevRanks[a.key] - a.rank;
@@ -379,6 +403,36 @@ function renderRecent() {
     t.dateTime = m.decided_at;
     li.append(txt, t); ol.append(li);
   }
+}
+
+let yearsPoll;
+function renderYears() {
+  const y = state.years, node = $("decades");
+  node.replaceChildren();
+  if (y.min && y.max) {
+    for (let d = Math.floor(y.min / 10) * 10; d <= y.max; d += 10) {
+      const on = yearFrom === d && yearTo === d + 9;
+      const b = el("button", "chip" + (on ? " on" : ""), `${String(d).slice(2)}s`);
+      b.title = `${d}–${d + 9}`;
+      b.addEventListener("click", () => setYears(on ? null : d, on ? null : d + 9));
+      node.append(b);
+    }
+  }
+  $("yNote").textContent = y.fetching ? `looking up years… ${y.pending} left` : "";
+  clearTimeout(yearsPoll);
+  if (y.fetching) yearsPoll = setTimeout(() => { if (!busy) loadState(); }, 8000);
+}
+function setYears(from, to) {
+  yearFrom = from; yearTo = to;
+  $("yFrom").value = from || ""; $("yTo").value = to || "";
+  prevRanks = null; state = null;
+  loadState().then(nextPair).catch((e) => toast(e.message));
+}
+for (const id of ["yFrom", "yTo"]) {
+  $(id).addEventListener("change", () => {
+    const v = (x) => (/^\d{4}$/.test(x) ? Number(x) : null);
+    setYears(v($("yFrom").value.trim()), v($("yTo").value.trim()));
+  });
 }
 
 let toastTimer;

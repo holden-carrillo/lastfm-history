@@ -9,7 +9,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import listenbrainz_export as lb  # noqa: E402
-from ranker.albums import album_key, load_albums  # noqa: E402
+import urllib.error  # noqa: E402
+
+from ranker.albums import album_key, load_albums, quartiles  # noqa: E402
+from ranker.metadata import YearCache, YearFetcher, fetch_release_date  # noqa: E402
 from ranker.models import BradleyTerry, Elo  # noqa: E402
 from ranker.server import Ranker  # noqa: E402
 from ranker.store import MatchupStore  # noqa: E402
@@ -38,7 +41,7 @@ class TmpCase(unittest.TestCase):
 
 
 class AlbumPoolTests(TmpCase):
-    def test_threshold_case_merge_and_quartiles(self):
+    def test_threshold_and_case_merge(self):
         plays = {(f"Artist {i}", f"Album {i}"): 50 + i * 10 for i in range(8)}
         plays[("Short", "Too Few")] = 49
         plays[("No Album", "")] = 500
@@ -48,7 +51,10 @@ class AlbumPoolTests(TmpCase):
         self.assertEqual(len(albums), 8)  # 49-play and blank-album excluded
         self.assertEqual(albums[0].artist, "Artist 7")  # most common spelling kept
         self.assertEqual(albums[0].plays, 120)  # upper-case variants merged
-        self.assertEqual([a.quartile for a in albums], [1, 1, 2, 2, 3, 3, 4, 4])
+
+    def test_quartiles_are_equal_sized(self):
+        self.assertEqual(quartiles(list(range(8))), [1, 1, 2, 2, 3, 3, 4, 4])
+        self.assertEqual(sorted(set(quartiles(list(range(405))))), [1, 2, 3, 4])
 
     def test_album_key_normalises(self):
         self.assertEqual(album_key(" The  Band ", "Music From Big Pink"),
@@ -89,9 +95,11 @@ class RankerTests(TmpCase):
         plays = {(f"Artist {i}", f"Album {i}"): 50 + i for i in range(12)}
         make_listens_db(self.dir / "l.db", plays)
         self.store = MatchupStore(self.dir / "m.db")
-        self.r = Ranker(self.dir / "l.db", self.store, BradleyTerry(), 50, random.Random(1))
+        self.years = YearCache(self.dir / "meta.db")
+        self.r = Ranker(self.dir / "l.db", self.store, BradleyTerry(), 50, self.years,
+                        random.Random(1))
 
-    def test_pairs_share_a_quartile(self):
+    def test_pairs_share_a_rating_quartile(self):
         for _ in range(100):
             p = self.r.next_pair()
             self.assertEqual(p["a"]["quartile"], p["b"]["quartile"])
@@ -99,25 +107,81 @@ class RankerTests(TmpCase):
             self.assertNotEqual(p["a"]["key"], p["b"]["key"])
         self.assertEqual(self.r.next_pair(quartile=3)["quartile"], 3)
 
+    def test_quartiles_follow_rating_not_plays(self):
+        # Before any picks, ratings tie and listen count breaks the tie.
+        s = self.r.state()
+        self.assertEqual(s["albums"][0]["album"], "Album 11")
+        self.assertEqual(s["albums"][0]["quartile"], 1)
+        # Make the least-played album win a lot: it should move into Q1.
+        low = next(a for a in s["albums"] if a["album"] == "Album 0")
+        self.assertEqual(low["quartile"], 4)
+        others = [a for a in s["albums"] if a["key"] != low["key"]]
+        for o in others * 2:
+            self.store.record(low, o, low["key"], None)
+        s = self.r.state()
+        self.assertEqual(s["albums"][0]["key"], low["key"])
+        self.assertEqual(s["albums"][0]["quartile"], 1)
+
     def test_vote_is_stored_with_timestamp_and_ranked(self):
         p = self.r.next_pair()
-        m = self.r.vote(p["a"]["key"], p["b"]["key"], p["b"]["key"])
+        m = self.r.vote(p["pair_id"], p["b"]["key"])
         self.assertRegex(m["decided_at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
         self.assertEqual(m["winner"], p["b"]["key"])
+        self.assertEqual(m["quartile"], p["quartile"])
         s = self.r.state()
         self.assertEqual(s["total_matchups"], 1)
         self.assertEqual(s["albums"][0]["key"], p["b"]["key"])
         self.assertEqual(self.r.undo()["id"], m["id"])
         self.assertEqual(self.r.state()["total_matchups"], 0)
 
-    def test_rejects_cross_quartile_and_bad_winner(self):
-        albums = sorted(self.r.albums().values(), key=lambda a: a.quartile)
-        top, bottom = albums[0], albums[-1]
+    def test_rejects_unknown_pair_bad_winner_and_reuse(self):
         with self.assertRaises(ValueError):
-            self.r.vote(top.key, bottom.key, top.key)
+            self.r.vote("nope", "x")
         p = self.r.next_pair()
         with self.assertRaises(ValueError):
-            self.r.vote(p["a"]["key"], p["b"]["key"], "someone else")
+            self.r.vote(p["pair_id"], "someone else")
+        self.r.vote(p["pair_id"], p["a"]["key"])  # still valid after a bad winner
+        with self.assertRaises(ValueError):
+            self.r.vote(p["pair_id"], p["a"]["key"])  # but only once
+
+    def test_year_filter(self):
+        albums = list(self.r.albums().values())
+        for i, a in enumerate(albums):
+            a.release_mbid = f"00000000-0000-0000-0000-{i:012d}"
+            self.years.put(a.release_mbid, f"{1990 + i}-01-01", "ok")
+        s = self.r.state(year_from=1995, year_to=1999)
+        self.assertEqual(len(s["albums"]), 5)
+        self.assertTrue(all(1995 <= a["year"] <= 1999 for a in s["albums"]))
+        self.assertEqual(sorted(a["quartile"] for a in s["albums"]), [1, 1, 2, 3, 4])
+        for _ in range(30):
+            p = self.r.next_pair(year_from=1995, year_to=1999)
+            self.assertTrue(1995 <= p["a"]["year"] <= 1999)
+            self.assertTrue(1995 <= p["b"]["year"] <= 1999)
+        self.assertEqual(s["years"]["min"], 1990)
+
+
+class MetadataTests(TmpCase):
+    def test_prefers_release_group_first_date(self):
+        def fake(url):
+            self.assertIn("inc=release-groups", url)
+            return {"date": "2016-03-01", "release-group": {"first-release-date": "1977-02-04"}}
+        self.assertEqual(fetch_release_date("x", fake), "1977-02-04")
+
+    def test_fetcher_caches_and_skips_known(self):
+        calls = []
+
+        def fake(url):
+            calls.append(url)
+            if "missing" in url:
+                raise urllib.error.HTTPError(url, 404, "nf", {}, None)
+            return {"release-group": {"first-release-date": "2001"}}
+        cache = YearCache(self.dir / "meta.db")
+        f = YearFetcher(cache, fake, sleep=lambda s: None)
+        f.run(["a", "missing", "a"])
+        self.assertEqual(cache.years, {"a": 2001, "missing": None})
+        f.run(["a", "missing"])
+        self.assertEqual(len(calls), 2)  # nothing re-fetched
+        self.assertEqual(YearCache(self.dir / "meta.db").years["a"], 2001)  # persisted
 
 
 if __name__ == "__main__":

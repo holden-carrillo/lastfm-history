@@ -94,9 +94,16 @@ python3 -m ranker        # opens http://127.0.0.1:8765
 - **Pool:** every album with at least 50 listens in `data/listens.db`
   (artist + album, compared case-insensitively; listens without an album name
   are skipped). The pool refreshes automatically after you re-run the exporter.
-- **Quartiles:** the pool is sorted by listen count and cut into four
-  equal-sized groups (Q1 = most played). Both albums in a matchup always come
-  from the same quartile. You can draw from all quartiles or lock to one.
+- **Quartiles:** the pool is sorted by current rating and cut into four
+  equal-sized groups (Q1 = highest rated), so you don't waste picks on obvious
+  mismatches. Before any picks every album is at 1500, so listen count breaks
+  the tie. Both albums in a matchup always come from the same quartile. You
+  can draw from all quartiles or lock to one.
+- **Release years:** on start the server looks up each album's original
+  release year on MusicBrainz (about one per second; cached in
+  `data/album_meta.db`, so only new albums are looked up later). Filter by
+  decade or a year range; quartiles are then recomputed within that range.
+  `python3 -m ranker.metadata` fills the cache without starting the page.
 - **Pairing:** random within the quartile, nudged toward albums with fewer
   matchups so everything gets rated, and avoiding pairs you judged recently.
 - **Storage:** each pick is a row in `data/matchups.db` (table `matchups`)
@@ -114,7 +121,8 @@ Keys: <kbd>←</kbd>/<kbd>→</kbd> pick, <kbd>Space</kbd> skip,
 <kbd>Z</kbd> undo the last pick.
 
 Options: `--min-plays N`, `--model bt|elo`, `--port N`, `--listens PATH`,
-`--matchups PATH`, `--no-browser`.
+`--matchups PATH`, `--meta PATH`, `--no-fetch` (skip MusicBrainz lookups),
+`--no-browser`.
 
 Album covers come from the Cover Art Archive when ListenBrainz matched the
 release to MusicBrainz; otherwise the card shows a coloured tile.
