@@ -12,35 +12,58 @@ import csv
 import io
 import json
 import random
+import secrets
 import threading
 import webbrowser
 from datetime import datetime, timezone
-from http import HTTPStatus
+from collections import OrderedDict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from .albums import Album, load_albums
-from .models import MODELS, RatingModel, get_model
+from .albums import Album, buckets, load_albums
+from .metadata import YearCache, YearFetcher
+from .models import BASE, MODELS, RatingModel, get_model
 from .store import COLUMNS, MatchupStore
 
 STATIC = Path(__file__).resolve().parent / "static"
 RECENT_PAIR_WINDOW = 30  # avoid re-showing a pair judged in the last N matchups
+ISSUED_PAIRS_KEPT = 200  # drawn-but-unjudged pairs remembered for voting
+
+
+def score(rating: float, average: float) -> float:
+    """0-10 display score: 10 x the chance of beating an average album.
+
+    For Bradley-Terry (and Elo) on the 400-point scale, P(win) against an
+    opponent rated `average` is 1 / (1 + 10^((average - rating) / 400)).
+    An album at the pool average scores 5.0.
+    """
+    return 10.0 / (1.0 + 10.0 ** ((average - rating) / 400.0))
 
 
 class Ranker:
-    """Album pool + matchup store + rating model. Thread-safe via one lock."""
+    """Album pool + matchup store + rating model. Thread-safe via one lock.
+
+    Matchups are drawn within a rating decile (ties broken by listen count),
+    computed within whatever year filter is active, so a matchup is always
+    between albums you currently rate about the same.
+    """
 
     def __init__(self, listens_db: Path, store: MatchupStore, model: RatingModel,
-                 min_plays: int = 50, rng: random.Random | None = None):
+                 min_plays: int = 50, years: YearCache | None = None,
+                 rng: random.Random | None = None):
         self.listens_db = listens_db
         self.store = store
         self.model = model
         self.min_plays = min_plays
+        self.years = years
+        self.fetcher: YearFetcher | None = None
         self.rng = rng or random.Random()
         self.lock = threading.Lock()
         self._albums: dict[str, Album] = {}
         self._mtime: float | None = None
+        self._issued: OrderedDict[str, dict] = OrderedDict()
+        self._avg_rating = BASE
 
     # -- album pool, reloaded when the exporter updates listens.db ----------
     def albums(self) -> dict[str, Album]:
@@ -50,61 +73,97 @@ class Ranker:
             self._mtime = mtime
         return self._albums
 
-    # -- ratings -------------------------------------------------------------
-    def state(self) -> dict:
+    def year(self, a: Album) -> int | None:
+        if self.years is None:
+            return None
+        return self.years.year_for(a.key, a.release_mbid)
+
+    # -- core computation ----------------------------------------------------
+    def _snapshot(self, year_from: int | None, year_to: int | None):
+        """Ratings for everything, and the filtered pool sorted by rating with
+        its deciles. Returns (history, ratings, records, pool, decile_of)."""
+        removed = self.store.removed_keys()
+        albums = {k: a for k, a in self.albums().items() if k not in removed}
+        # Matchups with a removed album are left out entirely. Matchups whose
+        # albums merely fell below --min-plays still count; the model simply
+        # rates the absent albums too.
+        history = self.store.active()
+        matches = [(m["album_a"], m["album_b"], m["winner"]) for m in history]
+        ratings = self.model.rate(albums.keys(), matches)
+        # The "average opponent" is the mean rating (geometric-mean strength)
+        # of the whole active pool, independent of any year filter.
+        self._avg_rating = (sum(ratings.get(k, BASE) for k in albums) / len(albums)
+                            if albums else BASE)
+        records = {k: [0, 0] for k in albums}
+        for a, b, w in matches:
+            for k in (a, b):
+                if k in records:
+                    records[k][0 if k == w else 1] += 1
+
+        def keep(a: Album) -> bool:
+            if year_from is None and year_to is None:
+                return True
+            y = self.year(a)
+            return y is not None and (year_from is None or y >= year_from) \
+                and (year_to is None or y <= year_to)
+
+        pool = [a for a in albums.values() if keep(a)]
+        pool.sort(key=lambda a: (-ratings.get(a.key, BASE), -a.plays,
+                                 a.artist.casefold(), a.album.casefold()))
+        decile_of = {a.key: d for a, d in zip(pool, buckets(pool, 10))}
+        return history, ratings, records, pool, decile_of
+
+    def _album_json(self, a: Album, ratings, records) -> dict:
+        d = a.to_json()
+        d["year"] = self.year(a)
+        r = ratings.get(a.key, BASE)
+        d["rating"] = round(r, 1)
+        d["score"] = round(score(r, self._avg_rating), 2)
+        d["wins"], d["losses"] = records.get(a.key, [0, 0])
+        return d
+
+    # -- API -----------------------------------------------------------------
+    def state(self, year_from: int | None = None, year_to: int | None = None) -> dict:
         with self.lock:
-            albums = self.albums()
-            history = self.store.all()
-            # Matchups whose albums later fell out of the pool still count for
-            # the albums that remain; the model simply rates the absent ones too.
-            matches = [(m["album_a"], m["album_b"], m["winner"]) for m in history]
-            ratings = self.model.rate(albums.keys(), matches)
-            record = {k: [0, 0] for k in albums}
-            for a, b, w in matches:
-                for k in (a, b):
-                    if k in record:
-                        record[k][0 if k == w else 1] += 1
+            history, ratings, records, pool, _ = self._snapshot(year_from, year_to)
             rows = []
-            for k, alb in albums.items():
-                d = alb.to_json()
-                d["rating"] = round(ratings.get(k, 1500.0), 1)
-                d["wins"], d["losses"] = record[k]
-                rows.append(d)
-            rows.sort(key=lambda d: (-d["rating"], -(d["wins"] + d["losses"]), -d["plays"]))
-            for i, d in enumerate(rows, 1):
+            for i, a in enumerate(pool, 1):
+                d = self._album_json(a, ratings, records)
                 d["rank"] = i
-            sizes = {q: sum(1 for a in albums.values() if a.quartile == q) for q in range(1, 5)}
-            bounds = {}
-            for q in range(1, 5):
-                plays = [a.plays for a in albums.values() if a.quartile == q]
-                if plays:
-                    bounds[q] = [min(plays), max(plays)]
+                rows.append(d)
+            removed = self.store.removed()
+            removed_keys = {r["key"] for r in removed}
+            active_albums = [a for k, a in self.albums().items() if k not in removed_keys]
+            all_years = [y for y in (self.year(a) for a in active_albums) if y]
             return {
                 "albums": rows,
+                "pool_size": len(active_albums),
+                "removed": removed,
                 "decided_at": [m["decided_at"] for m in history],  # for "today" in local time
                 "model": {"name": self.model.name, "description": self.model.description},
                 "min_plays": self.min_plays,
-                "quartiles": {"sizes": sizes, "plays": bounds},
-                "total_matchups": len(matches),
-                "recent": self.store.recent(15),
+                "years": {
+                    "min": min(all_years, default=None), "max": max(all_years, default=None),
+                    "known": len(all_years),
+                    "pending": self.fetcher.pending if self.fetcher else 0,
+                    "fetching": bool(self.fetcher and self.fetcher.running),
+                },
+                "total_matchups": len(history),
+                "recent": history[::-1][:15],
             }
 
-    # -- pairing -------------------------------------------------------------
-    def next_pair(self, quartile: int | None = None) -> dict:
+    def next_pair(self, year_from: int | None = None, year_to: int | None = None) -> dict:
         with self.lock:
-            albums = self.albums()
+            history, ratings, records, pool, decile_of = self._snapshot(year_from, year_to)
             groups: dict[int, list[Album]] = {}
-            for a in albums.values():
-                groups.setdefault(a.quartile, []).append(a)
+            for a in pool:
+                groups.setdefault(decile_of[a.key], []).append(a)
             eligible = [q for q, g in groups.items() if len(g) >= 2]
-            if quartile is not None:
-                eligible = [q for q in eligible if q == quartile]
             if not eligible:
-                raise LookupError("Not enough albums for a matchup. Lower --min-plays?")
+                raise LookupError("Not enough albums for a matchup with these filters.")
             q = self.rng.choice(eligible)
             group = groups[q]
 
-            history = self.store.all()
             games: dict[str, int] = {}
             for m in history:
                 for k in (m["album_a"], m["album_b"]):
@@ -121,20 +180,48 @@ class Ranker:
                     break
             if self.rng.random() < 0.5:
                 a, b = b, a
-            return {"quartile": q, "a": a.to_json(), "b": b.to_json()}
+            pair_id = secrets.token_hex(8)
+            self._issued[pair_id] = {"a": a, "b": b, "decile": q}
+            while len(self._issued) > ISSUED_PAIRS_KEPT:
+                self._issued.popitem(last=False)
+            return {"pair_id": pair_id,
+                    "a": self._album_json(a, ratings, records),
+                    "b": self._album_json(b, ratings, records)}
 
-    # -- voting --------------------------------------------------------------
-    def vote(self, a_key: str, b_key: str, winner: str) -> dict:
+    def vote(self, pair_id: str, winner: str) -> dict:
+        """Record a pick for a pair this server drew (so both albums are
+        guaranteed to have shared a decile when shown)."""
         with self.lock:
-            albums = self.albums()
-            a, b = albums.get(a_key), albums.get(b_key)
-            if a is None or b is None:
-                raise ValueError("Unknown album")
-            if a_key == b_key or winner not in (a_key, b_key):
+            pair = self._issued.pop(pair_id, None)
+            if pair is None:
+                raise ValueError("Unknown or already-used matchup; draw a new one")
+            a, b = pair["a"], pair["b"]
+            if self.store.removed_keys() & {a.key, b.key}:
+                raise ValueError("One of these albums was removed; draw a new matchup")
+            if winner not in (a.key, b.key):
+                self._issued[pair_id] = pair
                 raise ValueError("Winner must be one of the two albums")
-            if a.quartile != b.quartile:
-                raise ValueError("Albums are not in the same quartile")
-            return self.store.record(a.to_json(), b.to_json(), winner, a.quartile)
+            return self.store.record(a.to_json(), b.to_json(), winner, pair["decile"])
+
+    def remove_album(self, key: str) -> dict:
+        with self.lock:
+            a = self.albums().get(key)
+            if a is None:
+                raise ValueError("Unknown album")
+            return self.store.remove_album(key, a.artist, a.album)
+
+    def restore_album(self, key: str) -> bool:
+        with self.lock:
+            return self.store.restore_album(key)
+
+    def set_year(self, key: str, year: int | None) -> int | None:
+        with self.lock:
+            if self.years is None or key not in self.albums():
+                raise ValueError("Unknown album")
+            if year is not None and not 1900 <= year <= 2100:
+                raise ValueError("Year must be between 1900 and 2100")
+            self.years.set_manual(key, year)
+            return year
 
     def undo(self) -> dict | None:
         with self.lock:
@@ -147,6 +234,15 @@ class Ranker:
         for m in self.store.all():
             w.writerow(m)
         return buf.getvalue()
+
+
+def _years(query: str) -> tuple[int | None, int | None]:
+    qs = parse_qs(query)
+
+    def num(name):
+        v = qs.get(name, [""])[0]
+        return int(v) if v.isdigit() and len(v) == 4 else None
+    return num("year_from"), num("year_to")
 
 
 def make_handler(ranker: Ranker):
@@ -179,10 +275,9 @@ def make_handler(ranker: Ranker):
                 if url.path in ("/", "/index.html"):
                     self._send(200, (STATIC / "index.html").read_bytes(), "text/html; charset=utf-8")
                 elif url.path == "/api/state":
-                    self._json(ranker.state())
+                    self._json(ranker.state(*_years(url.query)))
                 elif url.path == "/api/next":
-                    q = parse_qs(url.query).get("quartile", [""])[0]
-                    self._json(ranker.next_pair(int(q) if q in ("1", "2", "3", "4") else None))
+                    self._json(ranker.next_pair(*_years(url.query)))
                 elif url.path == "/api/matchups.csv":
                     stamp = datetime.now(timezone.utc).strftime("%Y%m%d")
                     self._send(200, ranker.export_csv().encode(), "text/csv; charset=utf-8",
@@ -204,8 +299,16 @@ def make_handler(ranker: Ranker):
                 return self._error(400, "Bad JSON")
             try:
                 if url.path == "/api/vote":
-                    m = ranker.vote(str(body.get("a")), str(body.get("b")), str(body.get("winner")))
+                    m = ranker.vote(str(body.get("pair_id")), str(body.get("winner")))
                     self._json({"matchup": m})
+                elif url.path == "/api/remove":
+                    self._json({"removed": ranker.remove_album(str(body.get("key")))})
+                elif url.path == "/api/restore":
+                    self._json({"restored": ranker.restore_album(str(body.get("key")))})
+                elif url.path == "/api/year":
+                    y = body.get("year")
+                    y = int(y) if isinstance(y, (int, str)) and str(y).isdigit() else None
+                    self._json({"year": ranker.set_year(str(body.get("key")), y)})
                 elif url.path == "/api/undo":
                     self._json({"undone": ranker.undo()})
                 else:
@@ -227,15 +330,27 @@ def main(argv: list[str] | None = None) -> int:
                    help="listens an album needs to join the pool (default: 50)")
     p.add_argument("--model", choices=sorted(MODELS), default="bt",
                    help="rating model (default: bt = Bradley-Terry)")
+    p.add_argument("--meta", type=Path, default=root / "data" / "album_meta.db",
+                   help="release-year cache (default: data/album_meta.db)")
+    p.add_argument("--no-fetch", action="store_true",
+                   help="don't look up missing release years on MusicBrainz")
     p.add_argument("--port", type=int, default=8765)
     p.add_argument("--no-browser", action="store_true", help="don't open a browser tab")
     args = p.parse_args(argv)
 
     if not args.listens.exists():
         p.error(f"{args.listens} not found. Run listenbrainz_export.py first.")
+    years = YearCache(args.meta)
     ranker = Ranker(args.listens, MatchupStore(args.matchups), get_model(args.model),
-                    args.min_plays)
+                    args.min_plays, years)
     n = len(ranker.albums())
+    if not args.no_fetch:
+        ranker.fetcher = YearFetcher(years)
+        mbids = [a.release_mbid for a in ranker.albums().values() if a.release_mbid]
+        ranker.fetcher.start(mbids)
+        if ranker.fetcher.pending:
+            print(f"Looking up {ranker.fetcher.pending} release years on MusicBrainz "
+                  f"in the background (about {ranker.fetcher.pending * 1.2 / 60:.0f} min).")
     print(f"{n} albums with at least {args.min_plays} listens. Model: {ranker.model.description}")
     print(f"Matchups are saved to {args.matchups}")
 

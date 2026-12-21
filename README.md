@@ -94,27 +94,46 @@ python3 -m ranker        # opens http://127.0.0.1:8765
 - **Pool:** every album with at least 50 listens in `data/listens.db`
   (artist + album, compared case-insensitively; listens without an album name
   are skipped). The pool refreshes automatically after you re-run the exporter.
-- **Quartiles:** the pool is sorted by listen count and cut into four
-  equal-sized groups (Q1 = most played). Both albums in a matchup always come
-  from the same quartile. You can draw from all quartiles or lock to one.
-- **Pairing:** random within the quartile, nudged toward albums with fewer
+- **Deciles:** the pool is sorted by current rating and cut into ten
+  equal-sized groups, and both albums in a matchup always come from the same
+  one, so you don't waste picks on obvious mismatches. Deciles are recomputed
+  on every draw (and within any year filter). Before any picks every album
+  ties, so listen count breaks the tie. Deciles aren't shown in the page.
+- **Release years:** on start the server looks up each album's original
+  release year on MusicBrainz (about one per second; cached in
+  `data/album_meta.db`, so only new albums are looked up later). Filter by
+  decade or a year range; deciles are then recomputed within that range.
+  `python3 -m ranker.metadata` fills the cache without starting the page.
+  Rate-limited lookups are retried, and anything still missing is retried
+  on the next start. For albums MusicBrainz can't date, click the year (or
+  *add year*) under an album in Rankings and type one; *No year* lists them.
+  Manual years are kept in `album_meta.db` and override MusicBrainz.
+- **Pairing:** random within the decile, nudged toward albums with fewer
   matchups so everything gets rated, and avoiding pairs you judged recently.
 - **Storage:** each pick is a row in `data/matchups.db` (table `matchups`)
-  with a UTC timestamp, both albums, the winner and the quartile. It is a
+  with a UTC timestamp, both albums, the winner and their shared decile. It is a
   separate file from the exporter's database, and `data/` is gitignored.
   *Export CSV* in the page downloads every matchup.
 - **Ratings:** Bradley-Terry, fitted to all matchups at once, so the order of
-  your picks doesn't matter. Shown on the Elo scale (1500 = average, +400 =
-  10:1 odds). Ratings are recomputed from the full history on every request,
+  your picks doesn't matter. Displayed as a 0–10 score: 10 × the chance of
+  beating an average album in your pool (5.00 = average). The underlying
+  Bradley-Terry rating is in the tooltip on each rankings row. Ratings are recomputed from the full history on every request,
   so swapping the model re-rates everything. Add your own class to
   `ranker/models.py` (one `rate(album_ids, matches)` method) and register it in
   `MODELS`; `--model elo` is there as an example.
+
+- **Removing albums:** *Remove this album* under a card, or the × on a
+  rankings row, takes an album out of the pool (for deluxe editions, singles
+  and the like). Every matchup it was in stops counting and ratings are
+  recomputed. The rows stay in `matchups.db`, so *Restore* under *Removed
+  albums* brings the album and its matchups back.
 
 Keys: <kbd>←</kbd>/<kbd>→</kbd> pick, <kbd>Space</kbd> skip,
 <kbd>Z</kbd> undo the last pick.
 
 Options: `--min-plays N`, `--model bt|elo`, `--port N`, `--listens PATH`,
-`--matchups PATH`, `--no-browser`.
+`--matchups PATH`, `--meta PATH`, `--no-fetch` (skip MusicBrainz lookups),
+`--no-browser`.
 
 Album covers come from the Cover Art Archive when ListenBrainz matched the
 release to MusicBrainz; otherwise the card shows a coloured tile.
