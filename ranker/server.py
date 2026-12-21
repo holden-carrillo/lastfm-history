@@ -31,6 +31,16 @@ RECENT_PAIR_WINDOW = 30  # avoid re-showing a pair judged in the last N matchups
 ISSUED_PAIRS_KEPT = 200  # drawn-but-unjudged pairs remembered for voting
 
 
+def score(rating: float, average: float) -> float:
+    """0-10 display score: 10 x the chance of beating an average album.
+
+    For Bradley-Terry (and Elo) on the 400-point scale, P(win) against an
+    opponent rated `average` is 1 / (1 + 10^((average - rating) / 400)).
+    An album at the pool average scores 5.0.
+    """
+    return 10.0 / (1.0 + 10.0 ** ((average - rating) / 400.0))
+
+
 class Ranker:
     """Album pool + matchup store + rating model. Thread-safe via one lock.
 
@@ -53,6 +63,7 @@ class Ranker:
         self._albums: dict[str, Album] = {}
         self._mtime: float | None = None
         self._issued: OrderedDict[str, dict] = OrderedDict()
+        self._avg_rating = BASE
 
     # -- album pool, reloaded when the exporter updates listens.db ----------
     def albums(self) -> dict[str, Album]:
@@ -79,6 +90,10 @@ class Ranker:
         history = self.store.active()
         matches = [(m["album_a"], m["album_b"], m["winner"]) for m in history]
         ratings = self.model.rate(albums.keys(), matches)
+        # The "average opponent" is the mean rating (geometric-mean strength)
+        # of the whole active pool, independent of any year filter.
+        self._avg_rating = (sum(ratings.get(k, BASE) for k in albums) / len(albums)
+                            if albums else BASE)
         records = {k: [0, 0] for k in albums}
         for a, b, w in matches:
             for k in (a, b):
@@ -101,7 +116,9 @@ class Ranker:
     def _album_json(self, a: Album, ratings, records, quartile_of) -> dict:
         d = a.to_json()
         d["year"] = self.year(a)
-        d["rating"] = round(ratings.get(a.key, BASE), 1)
+        r = ratings.get(a.key, BASE)
+        d["rating"] = round(r, 1)
+        d["score"] = round(score(r, self._avg_rating), 2)
         d["wins"], d["losses"] = records.get(a.key, [0, 0])
         d["quartile"] = quartile_of.get(a.key)
         return d
@@ -117,7 +134,7 @@ class Ranker:
                 rows.append(d)
             bounds = {}
             for q in range(1, 5):
-                rs = [d["rating"] for d in rows if d["quartile"] == q]
+                rs = [d["score"] for d in rows if d["quartile"] == q]
                 if rs:
                     bounds[q] = [min(rs), max(rs)]
             removed = self.store.removed()
@@ -133,7 +150,7 @@ class Ranker:
                 "min_plays": self.min_plays,
                 "quartiles": {"sizes": {q: sum(1 for d in rows if d["quartile"] == q)
                                         for q in range(1, 5)},
-                              "ratings": bounds},
+                              "scores": bounds},
                 "years": {
                     "min": min(all_years, default=None), "max": max(all_years, default=None),
                     "known": len(all_years),

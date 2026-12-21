@@ -111,8 +111,9 @@ python3 -m ranker        # opens http://127.0.0.1:8765
   separate file from the exporter's database, and `data/` is gitignored.
   *Export CSV* in the page downloads every matchup.
 - **Ratings:** Bradley-Terry, fitted to all matchups at once, so the order of
-  your picks doesn't matter. Shown on the Elo scale (1500 = average, +400 =
-  10:1 odds). Ratings are recomputed from the full history on every request,
+  your picks doesn't matter. Displayed as a 0–10 score: 10 × the chance of
+  beating an average album in your pool (5.00 = average). The underlying
+  Bradley-Terry rating is in the tooltip on each rankings row. Ratings are recomputed from the full history on every request,
   so swapping the model re-rates everything. Add your own class to
   `ranker/models.py` (one `rate(album_ids, matches)` method) and register it in
   `MODELS`; `--model elo` is there as an example.

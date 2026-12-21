@@ -291,7 +291,7 @@ function fillCard(card, a, keyLabel) {
   meta.append(pill("plays", a.plays.toLocaleString()));
   if (s) {
     meta.append(pill("rank", "#" + s.rank));
-    meta.append(pill("rating", Math.round(s.rating)));
+    meta.append(pill("/ 10", s.score.toFixed(2)));
     meta.append(pill("W–L", `${s.wins}–${s.losses}`));
   }
   card.append(cv, info, meta);
@@ -325,8 +325,8 @@ async function nextPair() {
   } catch (e) { pair = null; toast(e.message); return; }
   fillCard($("cardA"), pair.a, "←");
   fillCard($("cardB"), pair.b, "→");
-  const b = state.quartiles.ratings[pair.quartile];
-  $("vsQ").textContent = `Quartile ${pair.quartile} matchup` + (b ? ` · ratings ${Math.round(b[0])}–${Math.round(b[1])}` : "")
+  const b = state.quartiles.scores[pair.quartile];
+  $("vsQ").textContent = `Quartile ${pair.quartile} matchup` + (b ? ` · scores ${b[0].toFixed(2)}–${b[1].toFixed(2)}` : "")
     + (yearFrom || yearTo ? ` · released ${yearFrom || "…"}–${yearTo || "…"}` : "");
 }
 
@@ -342,10 +342,11 @@ async function pick(side) {
     flashKeys = new Set([win.key, lose.key]); renderBoard();
     if (old) {
       const d = (k) => { const o = old.albums.find((x) => x.key === k), n = state.albums.find((x) => x.key === k);
-        return o && n ? Math.round(n.rating - o.rating) : 0; };
+        return o && n ? n.score - o.score : 0; };
       const t = $("toast"); t.replaceChildren();
       const dw = d(win.key), dl = d(lose.key);
-      t.append(win.album + " ", el("span", "up", (dw >= 0 ? "+" : "") + dw), "   ·   " + lose.album + " ", el("span", "down", String(dl)));
+      const f = (x) => (x >= 0 ? "+" : "−") + Math.abs(x).toFixed(2);
+      t.append(win.album + " ", el("span", "up", f(dw)), "   ·   " + lose.album + " ", el("span", "down", f(dl)));
       showToast();
     }
     await new Promise((r) => setTimeout(r, 420));
@@ -382,8 +383,8 @@ function renderChips(node, current, onPick, withCounts) {
     const label = q ? `Q${q}` : "All";
     const b = el("button", "chip" + (q === current ? " on" : ""), label);
     if (q && withCounts && state) {
-      const rr = state.quartiles.ratings[q];
-      b.title = rr ? `${state.quartiles.sizes[q]} albums rated ${Math.round(rr[0])}–${Math.round(rr[1])}` : "empty";
+      const rr = state.quartiles.scores[q];
+      b.title = rr ? `${state.quartiles.sizes[q]} albums scoring ${rr[0].toFixed(2)}–${rr[1].toFixed(2)}` : "empty";
     }
     b.addEventListener("click", () => onPick(q));
     node.append(b);
@@ -402,7 +403,8 @@ function renderBoard() {
     const r = el("div", "row" + (flashKeys.has(a.key) ? " flash" : ""));
     const rk = el("div", "rk", String(a.rank));
     const nm = el("div", "nm"); nm.append(el("div", "a", a.album), el("div", "b", `${a.artist}${a.year ? " · " + a.year : ""} · Q${a.quartile} · ${a.plays} plays`));
-    const sc = el("div", "sc"); const rb = el("b", null, String(Math.round(a.rating)));
+    const sc = el("div", "sc"); const rb = el("b", null, a.score.toFixed(2));
+    sc.title = `${(a.score * 10).toFixed(0)}% chance to beat an average album (rating ${Math.round(a.rating)})`;
     if (prevRanks && prevRanks[a.key] && prevRanks[a.key] !== a.rank) {
       const diff = prevRanks[a.key] - a.rank;
       rb.append(el("span", "mv " + (diff > 0 ? "up" : "down"), (diff > 0 ? "▲" : "▼") + Math.abs(diff)));

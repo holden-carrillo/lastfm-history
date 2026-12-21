@@ -173,6 +173,21 @@ class RankerTests(TmpCase):
         with self.assertRaises(ValueError):
             self.r.vote(p["pair_id"], p["b"]["key"])
 
+    def test_score_is_ten_times_win_chance_vs_average(self):
+        from ranker.server import score
+        self.assertAlmostEqual(score(1500, 1500), 5.0)
+        self.assertAlmostEqual(score(1900, 1500), 10 * 10 / 11)  # 10:1 odds
+        self.assertAlmostEqual(score(1100, 1500), 10 / 11)
+        s = self.r.state()
+        self.assertTrue(all(a["score"] == 5.0 for a in s["albums"]))  # no picks yet
+        x, y = s["albums"][:2]
+        self.store.record(x, y, x["key"], None)
+        s = self.r.state()
+        top = s["albums"][0]
+        self.assertEqual(top["key"], x["key"])
+        self.assertGreater(top["score"], 5)
+        self.assertLess(s["albums"][-1]["score"], 5.01)
+
     def test_year_filter(self):
         albums = list(self.r.albums().values())
         for i, a in enumerate(albums):
