@@ -79,7 +79,24 @@
     font-family: var(--mono); font-size: 12px; text-transform: uppercase; letter-spacing: .1em; padding: 4px 10px; border-radius: 2px; }
   .card.lose { opacity: .45; filter: grayscale(1); }
   .card.enter { animation: enter .35s ease both; }
-  .card:nth-child(3).enter { animation-delay: .05s; }
+  .slot:nth-child(3) .card.enter { animation-delay: .05s; }
+  .slot { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+  .slot .card { flex: 1; }
+  .linkbtn { align-self: flex-start; background: none; border: 0; padding: 6px 0; font-family: var(--mono); font-size: 12px;
+    letter-spacing: .04em; color: var(--muted); text-decoration: underline; text-underline-offset: 3px; }
+  .linkbtn:hover { color: var(--pink); }
+  .row { position: relative; }
+  .row .x { position: absolute; right: -26px; top: 50%; transform: translateY(-50%); width: 22px; height: 22px; border: 0; border-radius: 3px;
+    background: transparent; color: var(--muted); font-size: 16px; line-height: 1; opacity: 0; }
+  .row:hover .x, .row .x:focus-visible { opacity: 1; }
+  .row .x:hover { color: #fff; background: var(--pink); }
+  .rows { padding-right: 28px; margin-right: -28px; }
+  .removed { margin-top: 8px; }
+  .removed summary { cursor: pointer; font-family: var(--sans); font-weight: 600; font-size: 15px; padding: 10px 0; color: var(--muted); }
+  .removed summary:hover { color: var(--ink); }
+  .removed ul { list-style: none; margin: 0; padding: 0; }
+  .removed li { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--rule); font-size: 15px; }
+  .removed li span { color: var(--muted); }
   @keyframes enter { from { opacity: 0; transform: translateY(12px); } }
 
   .vs { position: absolute; left: 50%; top: 40%; transform: translate(-50%, -50%); z-index: 3; width: 64px; height: 64px;
@@ -176,9 +193,15 @@
 
     <p class="matchup" id="vsQ"></p>
     <div class="duel" id="duel">
-      <button class="card" id="cardA" aria-label="Pick left album"></button>
+      <div class="slot">
+        <button class="card" id="cardA" aria-label="Pick left album"></button>
+        <button class="linkbtn" id="rmA">Remove this album</button>
+      </div>
       <div class="vs" id="vs">vs</div>
-      <button class="card" id="cardB" aria-label="Pick right album"></button>
+      <div class="slot">
+        <button class="card" id="cardB" aria-label="Pick right album"></button>
+        <button class="linkbtn" id="rmB">Remove this album</button>
+      </div>
     </div>
 
     <div class="actions">
@@ -189,6 +212,10 @@
     <div class="recent">
       <h2>Recent picks</h2>
       <ol id="recent"></ol>
+      <details class="removed" id="removedBox">
+        <summary id="removedSum">Removed albums</summary>
+        <ul id="removed"></ul>
+      </details>
     </div>
   </section>
 
@@ -285,7 +312,7 @@ async function loadState() {
   if (old) {
     prevRanks = Object.fromEntries(old.albums.map((a) => [a.key, a.rank]));
   }
-  renderStats(); renderBoard(); renderRecent(); renderYears();
+  renderStats(); renderBoard(); renderRecent(); renderYears(); renderRemoved();
   $("modelName").textContent = state.model.description;
   return old;
 }
@@ -381,7 +408,11 @@ function renderBoard() {
       rb.append(el("span", "mv " + (diff > 0 ? "up" : "down"), (diff > 0 ? "▲" : "▼") + Math.abs(diff)));
     }
     sc.append(rb, el("span", null, `${a.wins}–${a.losses}`));
-    r.append(rk, cover(a, 40), nm, sc);
+    const x = el("button", "x", "×");
+    x.title = `Remove ${a.album} (and its matchups)`;
+    x.setAttribute("aria-label", x.title);
+    x.addEventListener("click", () => removeAlbum(a));
+    r.append(rk, cover(a, 40), nm, sc, x);
     frag.append(r);
   }
   rows.append(frag);
@@ -397,6 +428,41 @@ function renderRecent() {
     const t = el("time", null, new Date(m.decided_at).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }));
     t.dateTime = m.decided_at;
     li.append(txt, t); ol.append(li);
+  }
+}
+
+async function removeAlbum(a) {
+  if (busy) return;
+  busy = true;
+  try {
+    const r = (await api("/api/remove", { key: a.key })).removed;
+    const inPair = pair && (pair.a.key === a.key || pair.b.key === a.key);
+    await loadState();
+    if (inPair) await nextPair();
+    const t = $("toast"); t.replaceChildren();
+    t.append(`Removed ${a.album}` + (r.matchups_dropped ? ` and ${r.matchups_dropped} matchup${r.matchups_dropped > 1 ? "s" : ""}. ` : ". "));
+    const u = el("span", "up", "Restore it from Removed albums.");
+    t.append(u); showToast();
+  } catch (e) { toast(e.message); }
+  busy = false;
+}
+
+async function restoreAlbum(key) {
+  try { await api("/api/restore", { key }); await loadState(); toast("Restored, with its matchups."); }
+  catch (e) { toast(e.message); }
+}
+
+function renderRemoved() {
+  const list = state.removed, ul = $("removed");
+  $("removedBox").hidden = !list.length;
+  $("removedSum").textContent = `Removed albums (${list.length})`;
+  ul.replaceChildren();
+  for (const r of list) {
+    const li = el("li"), txt = el("div");
+    txt.append(r.album + " ", el("span", null, r.artist));
+    const b = el("button", "linkbtn", "Restore");
+    b.addEventListener("click", () => restoreAlbum(r.key));
+    li.append(txt, b); ul.append(li);
   }
 }
 
@@ -436,6 +502,8 @@ function toast(msg) { $("toast").textContent = msg; showToast(); }
 
 $("cardA").addEventListener("click", () => pick("a"));
 $("cardB").addEventListener("click", () => pick("b"));
+$("rmA").addEventListener("click", () => pair && removeAlbum(pair.a));
+$("rmB").addEventListener("click", () => pair && removeAlbum(pair.b));
 $("skipBtn").addEventListener("click", () => { if (!busy) nextPair(); });
 $("undoBtn").addEventListener("click", undo);
 $("search").addEventListener("input", () => { flashKeys.clear(); renderBoard(); });

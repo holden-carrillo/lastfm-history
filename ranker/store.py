@@ -24,10 +24,23 @@ CREATE TABLE IF NOT EXISTS matchups (
     CHECK (album_a <> album_b)
 );
 CREATE INDEX IF NOT EXISTS idx_matchups_time ON matchups (decided_at);
+
+-- Albums taken out of the pool (deluxe editions, singles...). Their matchups
+-- stay in the table but are ignored, so restoring an album brings them back.
+CREATE TABLE IF NOT EXISTS removed_albums (
+    album_key   TEXT PRIMARY KEY,
+    artist      TEXT,
+    album       TEXT,
+    removed_at  TEXT NOT NULL          -- UTC, ISO 8601
+);
 """
 
 COLUMNS = ["id", "decided_at", "album_a", "album_b", "winner", "quartile",
            "a_artist", "a_album", "b_artist", "b_album"]
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
 class MatchupStore:
@@ -54,7 +67,10 @@ class MatchupStore:
         return dict(row) if row else None
 
     def undo_last(self) -> dict | None:
-        row = self.conn.execute("SELECT * FROM matchups ORDER BY id DESC LIMIT 1").fetchone()
+        row = self.conn.execute(
+            "SELECT * FROM matchups WHERE album_a NOT IN (SELECT album_key FROM removed_albums) "
+            "AND album_b NOT IN (SELECT album_key FROM removed_albums) "
+            "ORDER BY id DESC LIMIT 1").fetchone()
         if row is None:
             return None
         with self.conn:
@@ -64,6 +80,31 @@ class MatchupStore:
     def all(self) -> list[dict]:
         return [dict(r) for r in self.conn.execute("SELECT * FROM matchups ORDER BY id")]
 
-    def recent(self, limit: int = 15) -> list[dict]:
+    def active(self) -> list[dict]:
+        """Matchups that involve no removed album, oldest first."""
         return [dict(r) for r in self.conn.execute(
-            "SELECT * FROM matchups ORDER BY id DESC LIMIT ?", (limit,))]
+            "SELECT * FROM matchups WHERE album_a NOT IN (SELECT album_key FROM removed_albums) "
+            "AND album_b NOT IN (SELECT album_key FROM removed_albums) ORDER BY id")]
+
+    # -- removed albums --------------------------------------------------------
+    def remove_album(self, key: str, artist: str, album: str) -> dict:
+        with self.conn:
+            self.conn.execute(
+                "INSERT OR IGNORE INTO removed_albums VALUES (?,?,?,?)",
+                (key, artist, album, _now()))
+        n = self.conn.execute("SELECT COUNT(*) FROM matchups WHERE album_a = ? OR album_b = ?",
+                              (key, key)).fetchone()[0]
+        return {"key": key, "artist": artist, "album": album, "matchups_dropped": n}
+
+    def restore_album(self, key: str) -> bool:
+        with self.conn:
+            cur = self.conn.execute("DELETE FROM removed_albums WHERE album_key = ?", (key,))
+        return cur.rowcount > 0
+
+    def removed(self) -> list[dict]:
+        return [dict(r) for r in self.conn.execute(
+            "SELECT album_key AS key, artist, album, removed_at FROM removed_albums "
+            "ORDER BY removed_at DESC")]
+
+    def removed_keys(self) -> set[str]:
+        return {r[0] for r in self.conn.execute("SELECT album_key FROM removed_albums")}

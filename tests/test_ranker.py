@@ -144,6 +144,35 @@ class RankerTests(TmpCase):
         with self.assertRaises(ValueError):
             self.r.vote(p["pair_id"], p["a"]["key"])  # but only once
 
+    def test_remove_album_drops_its_matchups_and_restore_brings_them_back(self):
+        s = self.r.state()
+        x, y, z = s["albums"][:3]
+        self.store.record(x, y, x["key"], None)
+        self.store.record(y, z, y["key"], None)
+        self.store.record(x, z, z["key"], None)
+        before = self.r.state()
+        r = self.r.remove_album(x["key"])
+        self.assertEqual(r["matchups_dropped"], 2)
+        after = self.r.state()
+        self.assertEqual(after["total_matchups"], 1)
+        self.assertNotIn(x["key"], [a["key"] for a in after["albums"]])
+        self.assertEqual(after["pool_size"], before["pool_size"] - 1)
+        self.assertEqual([m["key"] for m in after["removed"]], [x["key"]])
+        # ratings recomputed from the remaining matchup only: y beat z
+        ry = next(a for a in after["albums"] if a["key"] == y["key"])
+        self.assertEqual((ry["wins"], ry["losses"]), (1, 0))
+        for _ in range(50):
+            p = self.r.next_pair()
+            self.assertNotIn(x["key"], (p["a"]["key"], p["b"]["key"]))
+        self.assertTrue(self.r.restore_album(x["key"]))
+        self.assertEqual(self.r.state()["total_matchups"], 3)
+
+    def test_vote_on_removed_album_is_rejected(self):
+        p = self.r.next_pair()
+        self.r.remove_album(p["a"]["key"])
+        with self.assertRaises(ValueError):
+            self.r.vote(p["pair_id"], p["b"]["key"])
+
     def test_year_filter(self):
         albums = list(self.r.albums().values())
         for i, a in enumerate(albums):

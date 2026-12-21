@@ -117,6 +117,12 @@ python3 -m ranker        # opens http://127.0.0.1:8765
   `ranker/models.py` (one `rate(album_ids, matches)` method) and register it in
   `MODELS`; `--model elo` is there as an example.
 
+- **Removing albums:** *Remove this album* under a card, or the × on a
+  rankings row, takes an album out of the pool (for deluxe editions, singles
+  and the like). Every matchup it was in stops counting and ratings are
+  recomputed. The rows stay in `matchups.db`, so *Restore* under *Removed
+  albums* brings the album and its matchups back.
+
 Keys: <kbd>←</kbd>/<kbd>→</kbd> pick, <kbd>Space</kbd> skip,
 <kbd>Z</kbd> undo the last pick.
 

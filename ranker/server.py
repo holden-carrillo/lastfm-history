@@ -71,10 +71,12 @@ class Ranker:
     def _snapshot(self, year_from: int | None, year_to: int | None):
         """Ratings for everything, and the filtered pool sorted by rating with
         its quartiles. Returns (history, ratings, records, pool, quartile_of)."""
-        albums = self.albums()
-        history = self.store.all()
-        # Matchups whose albums later fell out of the pool still count for
-        # the albums that remain; the model simply rates the absent ones too.
+        removed = self.store.removed_keys()
+        albums = {k: a for k, a in self.albums().items() if k not in removed}
+        # Matchups with a removed album are left out entirely. Matchups whose
+        # albums merely fell below --min-plays still count; the model simply
+        # rates the absent albums too.
+        history = self.store.active()
         matches = [(m["album_a"], m["album_b"], m["winner"]) for m in history]
         ratings = self.model.rate(albums.keys(), matches)
         records = {k: [0, 0] for k in albums}
@@ -118,10 +120,14 @@ class Ranker:
                 rs = [d["rating"] for d in rows if d["quartile"] == q]
                 if rs:
                     bounds[q] = [min(rs), max(rs)]
-            all_years = [y for y in (self.year(a) for a in self.albums().values()) if y]
+            removed = self.store.removed()
+            removed_keys = {r["key"] for r in removed}
+            active_albums = [a for k, a in self.albums().items() if k not in removed_keys]
+            all_years = [y for y in (self.year(a) for a in active_albums) if y]
             return {
                 "albums": rows,
-                "pool_size": len(self.albums()),
+                "pool_size": len(active_albums),
+                "removed": removed,
                 "decided_at": [m["decided_at"] for m in history],  # for "today" in local time
                 "model": {"name": self.model.name, "description": self.model.description},
                 "min_plays": self.min_plays,
@@ -135,7 +141,7 @@ class Ranker:
                     "fetching": bool(self.fetcher and self.fetcher.running),
                 },
                 "total_matchups": len(history),
-                "recent": self.store.recent(15),
+                "recent": history[::-1][:15],
             }
 
     def next_pair(self, quartile: int | None = None, year_from: int | None = None,
@@ -185,10 +191,23 @@ class Ranker:
             if pair is None:
                 raise ValueError("Unknown or already-used matchup; draw a new one")
             a, b = pair["a"], pair["b"]
+            if self.store.removed_keys() & {a.key, b.key}:
+                raise ValueError("One of these albums was removed; draw a new matchup")
             if winner not in (a.key, b.key):
                 self._issued[pair_id] = pair
                 raise ValueError("Winner must be one of the two albums")
             return self.store.record(a.to_json(), b.to_json(), winner, pair["quartile"])
+
+    def remove_album(self, key: str) -> dict:
+        with self.lock:
+            a = self.albums().get(key)
+            if a is None:
+                raise ValueError("Unknown album")
+            return self.store.remove_album(key, a.artist, a.album)
+
+    def restore_album(self, key: str) -> bool:
+        with self.lock:
+            return self.store.restore_album(key)
 
     def undo(self) -> dict | None:
         with self.lock:
@@ -270,6 +289,10 @@ def make_handler(ranker: Ranker):
                 if url.path == "/api/vote":
                     m = ranker.vote(str(body.get("pair_id")), str(body.get("winner")))
                     self._json({"matchup": m})
+                elif url.path == "/api/remove":
+                    self._json({"removed": ranker.remove_album(str(body.get("key")))})
+                elif url.path == "/api/restore":
+                    self._json({"restored": ranker.restore_album(str(body.get("key")))})
                 elif url.path == "/api/undo":
                     self._json({"undone": ranker.undo()})
                 else:
