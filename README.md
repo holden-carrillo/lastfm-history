@@ -82,6 +82,43 @@ sqlite3 data/listens.db "
 
 Or in pandas: `pd.read_csv("data/listens.csv", parse_dates=["played_at"])`.
 
+## Rank albums head-to-head
+
+A local web page that shows you two albums at a time; you pick the one you
+like more, and every pick feeds a ranking.
+
+```bash
+python3 -m ranker        # opens http://127.0.0.1:8765
+```
+
+- **Pool:** every album with at least 50 listens in `data/listens.db`
+  (artist + album, compared case-insensitively; listens without an album name
+  are skipped). The pool refreshes automatically after you re-run the exporter.
+- **Quartiles:** the pool is sorted by listen count and cut into four
+  equal-sized groups (Q1 = most played). Both albums in a matchup always come
+  from the same quartile. You can draw from all quartiles or lock to one.
+- **Pairing:** random within the quartile, nudged toward albums with fewer
+  matchups so everything gets rated, and avoiding pairs you judged recently.
+- **Storage:** each pick is a row in `data/matchups.db` (table `matchups`)
+  with a UTC timestamp, both albums, the winner and the quartile. It is a
+  separate file from the exporter's database, and `data/` is gitignored.
+  *Export CSV* in the page downloads every matchup.
+- **Ratings:** Bradley-Terry, fitted to all matchups at once, so the order of
+  your picks doesn't matter. Shown on the Elo scale (1500 = average, +400 =
+  10:1 odds). Ratings are recomputed from the full history on every request,
+  so swapping the model re-rates everything. Add your own class to
+  `ranker/models.py` (one `rate(album_ids, matches)` method) and register it in
+  `MODELS`; `--model elo` is there as an example.
+
+Keys: <kbd>←</kbd>/<kbd>→</kbd> pick, <kbd>Space</kbd> skip,
+<kbd>Z</kbd> undo the last pick.
+
+Options: `--min-plays N`, `--model bt|elo`, `--port N`, `--listens PATH`,
+`--matchups PATH`, `--no-browser`.
+
+Album covers come from the Cover Art Archive when ListenBrainz matched the
+release to MusicBrainz; otherwise the card shows a coloured tile.
+
 ## Tests
 
 ```bash

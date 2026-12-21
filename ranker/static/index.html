@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Album Head-to-Head</title>
+<style>
+  :root {
+    --bg: #0b0b10; --panel: #14141c; --panel-2: #1b1b26; --line: #2a2a3a;
+    --text: #f2f0ea; --muted: #9a98a8; --accent: #ff5a36; --accent-2: #ffb547;
+    --win: #3ddc97; --lose: #ff5a6e;
+    --radius: 18px;
+    font-family: ui-sans-serif, -apple-system, "SF Pro Text", "Inter", "Segoe UI", sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); }
+  body { overflow-x: hidden; }
+  button { font: inherit; color: inherit; cursor: pointer; }
+
+  /* ambient blurred covers behind everything */
+  .ambient { position: fixed; inset: 0; z-index: 0; pointer-events: none; overflow: hidden; }
+  .ambient div { position: absolute; top: -20%; width: 70%; height: 140%; background-size: cover;
+    background-position: center; filter: blur(90px) saturate(1.4); opacity: .28; transition: background-image .6s, opacity .6s; }
+  .ambient .l { left: -15%; } .ambient .r { right: -15%; }
+  .ambient::after { content: ""; position: absolute; inset: 0;
+    background: radial-gradient(ellipse at center, transparent 0%, var(--bg) 75%); }
+
+  .app { position: relative; z-index: 1; display: grid; grid-template-columns: minmax(0, 1fr) 380px;
+    gap: 24px; padding: 20px 28px 28px; min-height: 100vh; }
+  @media (max-width: 1100px) { .app { grid-template-columns: 1fr; } }
+
+  header { grid-column: 1 / -1; display: flex; align-items: center; gap: 24px; flex-wrap: wrap; }
+  .logo { font-weight: 900; letter-spacing: -.02em; font-size: 26px; display: flex; align-items: center; gap: 10px; }
+  .logo .disc { width: 30px; height: 30px; border-radius: 50%;
+    background: repeating-radial-gradient(circle, #222 0 2px, #111 2px 4px);
+    box-shadow: inset 0 0 0 9px #111, inset 0 0 0 11px var(--accent); animation: spin 6s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .logo em { font-style: normal; background: linear-gradient(90deg, var(--accent), var(--accent-2));
+    -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .stats { display: flex; gap: 10px; flex-wrap: wrap; margin-left: auto; }
+  .stat { background: color-mix(in srgb, var(--panel) 80%, transparent); border: 1px solid var(--line);
+    border-radius: 12px; padding: 8px 14px; min-width: 96px; backdrop-filter: blur(10px); }
+  .stat b { display: block; font-size: 20px; font-variant-numeric: tabular-nums; }
+  .stat span { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
+
+  /* arena */
+  .arena { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+  .controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .chips { display: flex; gap: 6px; background: var(--panel); border: 1px solid var(--line); padding: 4px; border-radius: 999px; }
+  .chip { border: 0; background: transparent; padding: 6px 14px; border-radius: 999px; color: var(--muted); font-size: 13px; font-weight: 600; }
+  .chip.on { background: var(--text); color: var(--bg); }
+  .controls .hint { color: var(--muted); font-size: 12px; margin-left: auto; }
+  kbd { font-family: ui-monospace, Menlo, monospace; font-size: 11px; border: 1px solid var(--line);
+    border-bottom-width: 2px; border-radius: 5px; padding: 1px 5px; background: var(--panel-2); color: var(--text); }
+
+  .duel { position: relative; display: grid; grid-template-columns: 1fr 1fr; gap: 28px; align-items: stretch; }
+  @media (max-width: 700px) { .duel { grid-template-columns: 1fr; } }
+  .card { position: relative; border: 1px solid var(--line); border-radius: var(--radius);
+    background: color-mix(in srgb, var(--panel) 85%, transparent); padding: 16px; text-align: left;
+    display: flex; flex-direction: column; gap: 14px; backdrop-filter: blur(14px);
+    transition: transform .25s cubic-bezier(.2,.8,.2,1), box-shadow .25s, border-color .25s, opacity .3s, filter .3s; }
+  .card:hover { transform: translateY(-4px); border-color: color-mix(in srgb, var(--accent) 60%, var(--line));
+    box-shadow: 0 20px 60px -20px color-mix(in srgb, var(--accent) 50%, transparent); }
+  .card:focus-visible { outline: 3px solid var(--accent-2); outline-offset: 3px; }
+  .card .cover { position: relative; aspect-ratio: 1; border-radius: 12px; overflow: hidden; background: var(--panel-2); }
+  .card .cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .cover .fallback { position: absolute; inset: 0; display: grid; place-items: center; font-weight: 900;
+    font-size: clamp(48px, 9vw, 110px); letter-spacing: -.04em; color: rgba(255,255,255,.85); text-shadow: 0 4px 30px rgba(0,0,0,.35); }
+  .card .key { position: absolute; top: 12px; left: 12px; z-index: 2; }
+  .card .title { font-size: clamp(18px, 2vw, 26px); font-weight: 800; line-height: 1.15; letter-spacing: -.01em;
+    overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  .card .artist { color: var(--muted); font-size: 15px; margin-top: 4px; }
+  .card .meta { display: flex; gap: 8px; flex-wrap: wrap; }
+  .pill { font-size: 12px; padding: 4px 10px; border-radius: 999px; background: var(--panel-2); border: 1px solid var(--line);
+    color: var(--muted); font-variant-numeric: tabular-nums; }
+  .pill b { color: var(--text); font-weight: 700; }
+  .card.win { transform: scale(1.03); border-color: var(--win); box-shadow: 0 0 0 2px var(--win), 0 30px 80px -20px var(--win); }
+  .card.win::after { content: "WINNER"; position: absolute; top: 28px; right: -6px; background: var(--win); color: #062; 
+    font-weight: 900; font-size: 13px; letter-spacing: .12em; padding: 6px 12px; border-radius: 6px; transform: rotate(6deg); }
+  .card.lose { opacity: .35; filter: grayscale(1); transform: scale(.96); }
+  .card.enter { animation: enter .45s cubic-bezier(.2,.8,.2,1) both; }
+  .card:nth-child(3).enter { animation-delay: .06s; }
+  @keyframes enter { from { opacity: 0; transform: translateY(24px) scale(.97); } }
+
+  .vs { position: absolute; left: 50%; top: 42%; transform: translate(-50%, -50%); z-index: 3; width: 74px; height: 74px;
+    border-radius: 50%; display: grid; place-items: center; font-weight: 900; font-size: 22px; font-style: italic;
+    background: linear-gradient(135deg, var(--accent), var(--accent-2)); color: #1a0a00;
+    box-shadow: 0 0 0 6px var(--bg), 0 10px 40px -5px var(--accent); }
+  .vs small { position: absolute; bottom: -30px; font-size: 11px; font-style: normal; font-weight: 700; letter-spacing: .1em;
+    color: var(--muted); white-space: nowrap; }
+  @media (max-width: 700px) { .vs { top: 50%; width: 60px; height: 60px; } .vs small { display: none; } }
+
+  .actions { display: flex; gap: 10px; justify-content: center; }
+  .btn { border: 1px solid var(--line); background: var(--panel); border-radius: 10px; padding: 9px 16px; font-size: 14px; font-weight: 600; }
+  .btn:hover { background: var(--panel-2); }
+  .btn:disabled { opacity: .4; cursor: default; }
+
+  .panel { background: color-mix(in srgb, var(--panel) 88%, transparent); border: 1px solid var(--line); border-radius: var(--radius);
+    backdrop-filter: blur(14px); }
+  .recent { padding: 14px 16px; }
+  .recent h3, .board h3 { margin: 0 0 10px; font-size: 12px; text-transform: uppercase; letter-spacing: .1em; color: var(--muted); }
+  .recent ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+  .recent li { display: grid; grid-template-columns: 1fr auto; gap: 10px; font-size: 13px; padding: 7px 10px;
+    border-radius: 8px; background: var(--panel-2); }
+  .recent li .w { color: var(--win); font-weight: 700; } .recent li .l { color: var(--muted); }
+  .recent time { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .empty { color: var(--muted); font-size: 13px; }
+
+  /* leaderboard */
+  .board { display: flex; flex-direction: column; padding: 16px; max-height: calc(100vh - 110px); position: sticky; top: 20px; }
+  @media (max-width: 1100px) { .board { max-height: none; position: static; } }
+  .board .tools { display: flex; gap: 8px; margin-bottom: 10px; }
+  .board input { flex: 1; min-width: 0; background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px;
+    padding: 8px 12px; color: var(--text); font: inherit; font-size: 13px; }
+  .board .chips { margin-bottom: 10px; align-self: flex-start; }
+  .board .chip { padding: 4px 10px; font-size: 12px; }
+  .rows { overflow-y: auto; margin: 0 -6px; padding: 0 6px; }
+  .row { display: grid; grid-template-columns: 34px 40px 1fr auto; gap: 10px; align-items: center; padding: 7px 6px; border-radius: 10px; }
+  .row:hover { background: var(--panel-2); }
+  .row.flash { animation: flash 1.6s ease-out; }
+  @keyframes flash { 0% { background: color-mix(in srgb, var(--accent-2) 35%, transparent); } 100% { background: transparent; } }
+  .row .rk { font-weight: 800; font-variant-numeric: tabular-nums; text-align: right; color: var(--muted); font-size: 14px; }
+  .row:nth-child(1) .rk { color: #ffd76a; } .row:nth-child(2) .rk { color: #d8dce6; } .row:nth-child(3) .rk { color: #e3a46f; }
+  .row .th { width: 40px; height: 40px; border-radius: 6px; overflow: hidden; position: relative; background: var(--panel-2); }
+  .row .th img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .row .th .fallback { position: absolute; inset: 0; display: grid; place-items: center; font-weight: 900; font-size: 14px; }
+  .row .nm { min-width: 0; }
+  .row .nm div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row .nm .a { font-weight: 700; font-size: 14px; } .row .nm .b { color: var(--muted); font-size: 12px; }
+  .row .sc { text-align: right; font-variant-numeric: tabular-nums; }
+  .row .sc b { display: block; font-size: 14px; }
+  .row .sc span { font-size: 11px; color: var(--muted); }
+  .mv { font-size: 10px; font-weight: 800; margin-left: 4px; }
+  .mv.up { color: var(--win); } .mv.down { color: var(--lose); }
+  .model { margin-top: 10px; font-size: 11px; color: var(--muted); border-top: 1px solid var(--line); padding-top: 10px; display: flex; justify-content: space-between; gap: 8px; }
+  .model a { color: var(--muted); }
+
+  .toast { position: fixed; left: 50%; bottom: 26px; transform: translate(-50%, 30px); opacity: 0; z-index: 10;
+    background: var(--text); color: var(--bg); padding: 10px 16px; border-radius: 12px; font-size: 14px; font-weight: 600;
+    transition: all .3s cubic-bezier(.2,.8,.2,1); pointer-events: none; max-width: 90vw; }
+  .toast.show { opacity: 1; transform: translate(-50%, 0); }
+  .toast .up { color: #0a8a55; } .toast .down { color: #c4233a; }
+</style>
+</head>
+<body>
+<div class="ambient"><div class="l" id="ambL"></div><div class="r" id="ambR"></div></div>
+
+<div class="app">
+  <header>
+    <div class="logo"><div class="disc"></div><span>Album <em>Head-to-Head</em></span></div>
+    <div class="stats">
+      <div class="stat"><b id="sMatch">0</b><span>Matchups</span></div>
+      <div class="stat"><b id="sToday">0</b><span>Today</span></div>
+      <div class="stat"><b id="sPool">0</b><span>Albums</span></div>
+      <div class="stat"><b id="sCover">0%</b><span>Rated</span></div>
+    </div>
+  </header>
+
+  <section class="arena">
+    <div class="controls">
+      <div class="chips" id="qPick" role="group" aria-label="Quartile to draw from"></div>
+      <div class="hint"><kbd>←</kbd> <kbd>→</kbd> pick &nbsp; <kbd>space</kbd> skip &nbsp; <kbd>Z</kbd> undo</div>
+    </div>
+
+    <div class="duel" id="duel">
+      <button class="card" id="cardA" aria-label="Pick left album"></button>
+      <div class="vs" id="vs">VS<small id="vsQ"></small></div>
+      <button class="card" id="cardB" aria-label="Pick right album"></button>
+    </div>
+
+    <div class="actions">
+      <button class="btn" id="skipBtn">Skip this one</button>
+      <button class="btn" id="undoBtn">Undo last pick</button>
+    </div>
+
+    <div class="panel recent">
+      <h3>Recent picks</h3>
+      <ol id="recent"></ol>
+    </div>
+  </section>
+
+  <aside class="panel board">
+    <h3>Rankings</h3>
+    <div class="tools"><input id="search" type="search" placeholder="Search albums or artists" autocomplete="off"></div>
+    <div class="chips" id="qBoard" role="group" aria-label="Filter rankings by quartile"></div>
+    <div class="rows" id="rows"></div>
+    <div class="model"><span id="modelName"></span><a href="/api/matchups.csv">Export CSV</a></div>
+  </aside>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+let state = null, pair = null, busy = false;
+let drawQ = null, boardQ = null, prevRanks = null, flashKeys = new Set();
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text != null) e.textContent = text;
+  return e;
+}
+function hash(s) { let h = 2166136261; for (const c of s) { h ^= c.codePointAt(0); h = Math.imul(h, 16777619); } return h >>> 0; }
+function initials(a) {
+  const w = a.album.replace(/[^\p{L}\p{N} ]/gu, "").split(/\s+/).filter(Boolean);
+  return (w.length > 1 ? w[0][0] + w[1][0] : (w[0] || "?").slice(0, 2)).toUpperCase();
+}
+function coverUrl(a, size) { return a.release_mbid && UUID.test(a.release_mbid)
+  ? `https://coverartarchive.org/release/${a.release_mbid}/front-${size}` : null; }
+
+function cover(a, size) {
+  const wrap = el("div", size > 100 ? "cover" : "th");
+  const h = hash(a.key);
+  wrap.style.background = `linear-gradient(135deg, hsl(${h % 360} 70% 45%), hsl(${(h >> 9) % 360} 75% 22%))`;
+  const fb = el("div", "fallback", initials(a));
+  wrap.append(fb);
+  const url = coverUrl(a, size > 100 ? 500 : 250);
+  if (url) {
+    const img = new Image();
+    img.alt = ""; img.loading = "lazy"; img.decoding = "async";
+    img.addEventListener("load", () => fb.remove());
+    img.addEventListener("error", () => img.remove());
+    img.src = url;
+    wrap.append(img);
+  }
+  return wrap;
+}
+
+function fillCard(card, a, keyLabel) {
+  card.replaceChildren();
+  card.className = "card enter";
+  const cv = cover(a, 500);
+  const k = el("kbd", "key", keyLabel);
+  cv.append(k);
+  const info = el("div");
+  info.append(el("div", "title", a.album), el("div", "artist", a.artist));
+  const meta = el("div", "meta");
+  const s = state && state.albums.find((x) => x.key === a.key);
+  const pill = (label, val) => { const p = el("span", "pill"); p.append(el("b", null, val), " " + label); return p; };
+  meta.append(pill("plays", a.plays.toLocaleString()));
+  if (s) {
+    meta.append(pill("rank", "#" + s.rank));
+    meta.append(pill("rating", Math.round(s.rating)));
+    meta.append(pill("W–L", `${s.wins}–${s.losses}`));
+  }
+  card.append(cv, info, meta);
+  card.setAttribute("aria-label", `Pick ${a.album} by ${a.artist}`);
+}
+
+function setAmbient(a, b) {
+  const set = (node, x) => { const u = coverUrl(x, 250); node.style.backgroundImage = u ? `url("${u}")` : "none";
+    const h = hash(x.key); node.style.backgroundColor = `hsl(${h % 360} 70% 40%)`; };
+  set($("ambL"), a); set($("ambR"), b);
+}
+
+async function api(path, body) {
+  const opts = body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {};
+  const r = await fetch(path, opts);
+  const data = await r.json();
+  if (!r.ok) throw new Error(data.error || r.statusText);
+  return data;
+}
+
+async function loadState() {
+  const old = state;
+  state = await api("/api/state");
+  if (old) {
+    prevRanks = Object.fromEntries(old.albums.map((a) => [a.key, a.rank]));
+  }
+  renderStats(); renderBoard(); renderRecent();
+  $("modelName").textContent = state.model.description;
+  return old;
+}
+
+async function nextPair() {
+  try {
+    pair = await api("/api/next" + (drawQ ? `?quartile=${drawQ}` : ""));
+  } catch (e) { toast(e.message); return; }
+  fillCard($("cardA"), pair.a, "←");
+  fillCard($("cardB"), pair.b, "→");
+  const b = state.quartiles.plays[pair.quartile];
+  $("vsQ").textContent = `Q${pair.quartile}` + (b ? ` · ${b[0]}–${b[1]} plays` : "");
+  setAmbient(pair.a, pair.b);
+}
+
+async function pick(side) {
+  if (busy || !pair) return;
+  busy = true;
+  const win = side === "a" ? pair.a : pair.b, lose = side === "a" ? pair.b : pair.a;
+  $(side === "a" ? "cardA" : "cardB").className = "card win";
+  $(side === "a" ? "cardB" : "cardA").className = "card lose";
+  try {
+    await api("/api/vote", { a: pair.a.key, b: pair.b.key, winner: win.key });
+    const old = await loadState();
+    flashKeys = new Set([win.key, lose.key]); renderBoard();
+    if (old) {
+      const d = (k) => { const o = old.albums.find((x) => x.key === k), n = state.albums.find((x) => x.key === k);
+        return o && n ? Math.round(n.rating - o.rating) : 0; };
+      const t = $("toast"); t.replaceChildren();
+      const dw = d(win.key), dl = d(lose.key);
+      t.append(win.album + " ", el("span", "up", (dw >= 0 ? "+" : "") + dw), "   ·   " + lose.album + " ", el("span", "down", String(dl)));
+      showToast();
+    }
+    await new Promise((r) => setTimeout(r, 420));
+    await nextPair();
+  } catch (e) { toast(e.message); await nextPair(); }
+  busy = false;
+}
+
+async function undo() {
+  if (busy) return;
+  busy = true;
+  try {
+    const r = await api("/api/undo", {});
+    await loadState();
+    toast(r.undone ? `Undid: ${r.undone[r.undone.winner === r.undone.album_a ? "a_album" : "b_album"]} win` : "Nothing to undo");
+  } catch (e) { toast(e.message); }
+  busy = false;
+}
+
+function renderStats() {
+  const s = state, rated = s.albums.filter((a) => a.wins + a.losses > 0).length;
+  const today = new Date().toDateString();
+  $("sMatch").textContent = s.total_matchups.toLocaleString();
+  $("sPool").textContent = s.albums.length.toLocaleString();
+  $("sCover").textContent = s.albums.length ? Math.round((100 * rated) / s.albums.length) + "%" : "0%";
+  $("sToday").textContent = s.decided_at.filter((t) => new Date(t).toDateString() === today).length.toLocaleString();
+  $("undoBtn").disabled = s.total_matchups === 0;
+}
+
+function renderChips(node, current, onPick, withCounts) {
+  node.replaceChildren();
+  for (const q of [null, 1, 2, 3, 4]) {
+    const label = q ? `Q${q}` : "All";
+    const b = el("button", "chip" + (q === current ? " on" : ""), label);
+    if (q && withCounts && state) {
+      const pl = state.quartiles.plays[q];
+      b.title = pl ? `${state.quartiles.sizes[q]} albums, ${pl[0]}–${pl[1]} plays` : "empty";
+    }
+    b.addEventListener("click", () => onPick(q));
+    node.append(b);
+  }
+}
+
+function renderBoard() {
+  renderChips($("qBoard"), boardQ, (q) => { boardQ = q; renderBoard(); }, true);
+  const term = $("search").value.trim().toLowerCase();
+  const rows = $("rows"); rows.replaceChildren();
+  const list = state.albums.filter((a) => (!boardQ || a.quartile === boardQ)
+    && (!term || a.album.toLowerCase().includes(term) || a.artist.toLowerCase().includes(term)));
+  if (!list.length) { rows.append(el("div", "empty", "No albums match.")); return; }
+  const frag = document.createDocumentFragment();
+  for (const a of list) {
+    const r = el("div", "row" + (flashKeys.has(a.key) ? " flash" : ""));
+    const rk = el("div", "rk", String(a.rank));
+    const nm = el("div", "nm"); nm.append(el("div", "a", a.album), el("div", "b", `${a.artist} · Q${a.quartile} · ${a.plays} plays`));
+    const sc = el("div", "sc"); const rb = el("b", null, String(Math.round(a.rating)));
+    if (prevRanks && prevRanks[a.key] && prevRanks[a.key] !== a.rank) {
+      const diff = prevRanks[a.key] - a.rank;
+      rb.append(el("span", "mv " + (diff > 0 ? "up" : "down"), (diff > 0 ? "▲" : "▼") + Math.abs(diff)));
+    }
+    sc.append(rb, el("span", null, `${a.wins}–${a.losses}`));
+    r.append(rk, cover(a, 40), nm, sc);
+    frag.append(r);
+  }
+  rows.append(frag);
+}
+
+function renderRecent() {
+  const ol = $("recent"); ol.replaceChildren();
+  if (!state.recent.length) { ol.append(el("li", "empty", "No picks yet. Choose a winner above.")); return; }
+  for (const m of state.recent.slice(0, 8)) {
+    const aWon = m.winner === m.album_a;
+    const li = el("li"); const txt = el("div");
+    txt.append(el("span", "w", aWon ? m.a_album : m.b_album), el("span", "l", "  beat  " + (aWon ? m.b_album : m.a_album)));
+    const t = el("time", null, new Date(m.decided_at).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }));
+    t.dateTime = m.decided_at;
+    li.append(txt, t); ol.append(li);
+  }
+}
+
+let toastTimer;
+function showToast() { const t = $("toast"); t.classList.add("show"); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove("show"), 2200); }
+function toast(msg) { $("toast").textContent = msg; showToast(); }
+
+$("cardA").addEventListener("click", () => pick("a"));
+$("cardB").addEventListener("click", () => pick("b"));
+$("skipBtn").addEventListener("click", () => { if (!busy) nextPair(); });
+$("undoBtn").addEventListener("click", undo);
+$("search").addEventListener("input", () => { flashKeys.clear(); renderBoard(); });
+document.addEventListener("keydown", (e) => {
+  if (e.target.tagName === "INPUT" || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.key === "ArrowLeft" || e.key === "a") { e.preventDefault(); pick("a"); }
+  else if (e.key === "ArrowRight" || e.key === "d") { e.preventDefault(); pick("b"); }
+  else if (e.key === " " || e.key === "s") { e.preventDefault(); if (!busy) nextPair(); }
+  else if (e.key === "z" || e.key === "Backspace") { e.preventDefault(); undo(); }
+});
+
+(async () => {
+  try { await loadState(); } catch (e) { toast("Could not reach the ranker server: " + e.message); return; }
+  const onDraw = (q) => { drawQ = q; renderChips($("qPick"), drawQ, onDraw, false); nextPair(); };
+  renderChips($("qPick"), drawQ, onDraw, false);
+  await nextPair();
+})();
+</script>
+</body>
+</html>
