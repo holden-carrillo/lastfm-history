@@ -91,6 +91,11 @@
   .row:hover .x, .row .x:focus-visible { opacity: 1; }
   .row .x:hover { color: #fff; background: var(--pink); }
   .rows { padding-right: 28px; margin-right: -28px; }
+  .row .yr { background: none; border: 0; padding: 0; font: inherit; color: inherit; cursor: pointer;
+    text-decoration: underline dotted; text-underline-offset: 2px; }
+  .row .yr:hover { color: var(--purple); }
+  .row .yr.missing { color: var(--pink); text-decoration: underline; }
+  .yr-edit { width: 56px; padding: 0 4px; border: 1px solid var(--purple); border-radius: 3px; font: inherit; color: var(--ink); background: var(--card); }
   .removed { margin-top: 8px; }
   .removed summary { cursor: pointer; font-family: var(--sans); font-weight: 600; font-size: 15px; padding: 10px 0; color: var(--muted); }
   .removed summary:hover { color: var(--ink); }
@@ -218,7 +223,8 @@
 
   <aside class="board">
     <h2>Rankings</h2>
-    <div class="tools"><input id="search" type="search" placeholder="Search albums or artists" autocomplete="off"></div>
+    <div class="tools"><input id="search" type="search" placeholder="Search albums, artists or years" autocomplete="off">
+      <button class="chip" id="noYear" aria-pressed="false">No year</button></div>
     <div class="rows" id="rows"></div>
     <div class="model"><span id="modelName"></span><a href="/api/matchups.csv">Export CSV</a></div>
   </aside>
@@ -230,7 +236,7 @@
 const $ = (id) => document.getElementById(id);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 let state = null, pair = null, busy = false;
-let prevRanks = null, flashKeys = new Set();
+let onlyNoYear = false, prevRanks = null, flashKeys = new Set();
 let yearFrom = null, yearTo = null;
 function yearQuery() {
   const p = new URLSearchParams();
@@ -371,13 +377,23 @@ function renderStats() {
 function renderBoard() {
   const term = $("search").value.trim().toLowerCase();
   const rows = $("rows"); rows.replaceChildren();
-  const list = state.albums.filter((a) => (!term || a.album.toLowerCase().includes(term) || a.artist.toLowerCase().includes(term)));
+  const ny = state.albums.filter((a) => !a.year).length;
+  $("noYear").textContent = `No year (${ny})`;
+  $("noYear").hidden = !ny && !onlyNoYear;
+  $("noYear").classList.toggle("on", onlyNoYear);
+  $("noYear").setAttribute("aria-pressed", String(onlyNoYear));
+  const list = state.albums.filter((a) => (!onlyNoYear || !a.year) && (!term || String(a.year || "") === term || a.album.toLowerCase().includes(term) || a.artist.toLowerCase().includes(term)));
   if (!list.length) { rows.append(el("div", "empty", "No albums match.")); return; }
   const frag = document.createDocumentFragment();
   for (const a of list) {
     const r = el("div", "row" + (flashKeys.has(a.key) ? " flash" : ""));
     const rk = el("div", "rk", String(a.rank));
-    const nm = el("div", "nm"); nm.append(el("div", "a", a.album), el("div", "b", `${a.artist}${a.year ? " · " + a.year : ""} · ${a.plays} plays`));
+    const nm = el("div", "nm"); const sub = el("div", "b");
+    const yb = el("button", "yr" + (a.year ? "" : " missing"), a.year ? String(a.year) : "add year");
+    yb.title = a.year ? "Change the release year" : "No release year found. Click to add one.";
+    yb.addEventListener("click", () => editYear(a, yb));
+    sub.append(a.artist + " · ", yb, ` · ${a.plays} plays`);
+    nm.append(el("div", "a", a.album), sub);
     const sc = el("div", "sc"); const rb = el("b", null, a.score.toFixed(2));
     sc.title = `${(a.score * 10).toFixed(0)}% chance to beat an average album (rating ${Math.round(a.rating)})`;
     if (prevRanks && prevRanks[a.key] && prevRanks[a.key] !== a.rank) {
@@ -443,6 +459,31 @@ function renderRemoved() {
   }
 }
 
+function editYear(a, btn) {
+  const inp = el("input", "yr-edit");
+  inp.type = "text"; inp.inputMode = "numeric"; inp.maxLength = 4; inp.placeholder = "YYYY";
+  inp.value = a.year || "";
+  inp.setAttribute("aria-label", `Release year for ${a.album}`);
+  btn.replaceWith(inp); inp.focus(); inp.select();
+  let done = false;
+  const finish = async (save) => {
+    if (done) return; done = true;
+    const v = inp.value.trim();
+    if (!save || String(a.year || "") === v) { inp.replaceWith(btn); return; }
+    if (v && !/^\d{4}$/.test(v)) { toast("Use a four-digit year"); inp.replaceWith(btn); return; }
+    try {
+      await api("/api/year", { key: a.key, year: v ? Number(v) : null });
+      await loadState();
+      toast(v ? `${a.album}: ${v}` : `${a.album}: manual year cleared`);
+    } catch (e) { toast(e.message); inp.replaceWith(btn); }
+  };
+  inp.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); finish(true); }
+    else if (e.key === "Escape") { e.preventDefault(); finish(false); }
+  });
+  inp.addEventListener("blur", () => finish(true));
+}
+
 let yearsPoll;
 function renderYears() {
   const y = state.years, node = $("decades");
@@ -483,6 +524,7 @@ $("rmA").addEventListener("click", () => pair && removeAlbum(pair.a));
 $("rmB").addEventListener("click", () => pair && removeAlbum(pair.b));
 $("skipBtn").addEventListener("click", () => { if (!busy) nextPair(); });
 $("undoBtn").addEventListener("click", undo);
+$("noYear").addEventListener("click", () => { onlyNoYear = !onlyNoYear; renderBoard(); });
 $("search").addEventListener("input", () => { flashKeys.clear(); renderBoard(); });
 document.addEventListener("keydown", (e) => {
   if (e.target.tagName === "INPUT" || e.metaKey || e.ctrlKey || e.altKey) return;

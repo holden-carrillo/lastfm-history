@@ -104,6 +104,10 @@ python3 -m ranker        # opens http://127.0.0.1:8765
   `data/album_meta.db`, so only new albums are looked up later). Filter by
   decade or a year range; deciles are then recomputed within that range.
   `python3 -m ranker.metadata` fills the cache without starting the page.
+  Rate-limited lookups are retried, and anything still missing is retried
+  on the next start. For albums MusicBrainz can't date, click the year (or
+  *add year*) under an album in Rankings and type one; *No year* lists them.
+  Manual years are kept in `album_meta.db` and override MusicBrainz.
 - **Pairing:** random within the decile, nudged toward albums with fewer
   matchups so everything gets rated, and avoiding pairs you judged recently.
 - **Storage:** each pick is a row in `data/matchups.db` (table `matchups`)

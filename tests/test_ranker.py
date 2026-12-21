@@ -211,6 +211,19 @@ class RankerTests(TmpCase):
             self.assertTrue(1995 <= p["b"]["year"] <= 1999)
         self.assertEqual(s["years"]["min"], 1990)
 
+    def test_manual_year_wins_and_can_be_cleared(self):
+        a = list(self.r.albums().values())[0]
+        a.release_mbid = "00000000-0000-0000-0000-000000000001"
+        self.years.put(a.release_mbid, "2016-01-01", "ok")
+        self.assertEqual(self.r.year(a), 2016)
+        self.r.set_year(a.key, 1977)
+        self.assertEqual(self.r.year(a), 1977)
+        self.assertEqual(YearCache(self.dir / "meta.db").manual[a.key], 1977)  # persisted
+        self.r.set_year(a.key, None)
+        self.assertEqual(self.r.year(a), 2016)
+        with self.assertRaises(ValueError):
+            self.r.set_year(a.key, 3)
+
 
 class MetadataTests(TmpCase):
     def test_prefers_release_group_first_date(self):
@@ -234,6 +247,30 @@ class MetadataTests(TmpCase):
         f.run(["a", "missing"])
         self.assertEqual(len(calls), 2)  # nothing re-fetched
         self.assertEqual(YearCache(self.dir / "meta.db").years["a"], 2001)  # persisted
+
+    def test_rate_limits_are_retried_not_skipped(self):
+        attempts = {"n": 0}
+
+        def flaky(url):
+            attempts["n"] += 1
+            if attempts["n"] < 3:
+                raise urllib.error.HTTPError(url, 503, "slow down", {}, None)
+            return {"release-group": {"first-release-date": "1999-09-09"}}
+        cache = YearCache(self.dir / "meta.db")
+        f = YearFetcher(cache, flaky, sleep=lambda s: None)
+        f.run(["r"])
+        self.assertEqual(cache.years["r"], 1999)
+        self.assertEqual(f.failed, [])
+
+    def test_persistent_failure_is_left_for_a_later_pass(self):
+        def down(url):
+            raise urllib.error.HTTPError(url, 503, "down", {}, None)
+        cache = YearCache(self.dir / "meta.db")
+        f = YearFetcher(cache, down, sleep=lambda s: None)
+        f.run_until_done(["r"], passes=2, pause=0)
+        self.assertFalse(cache.known("r"))
+        self.assertEqual(f.failed, ["r"])
+        self.assertFalse(f.running)
 
 
 if __name__ == "__main__":

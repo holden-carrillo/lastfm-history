@@ -74,9 +74,9 @@ class Ranker:
         return self._albums
 
     def year(self, a: Album) -> int | None:
-        if self.years is None or not a.release_mbid:
+        if self.years is None:
             return None
-        return self.years.years.get(a.release_mbid)
+        return self.years.year_for(a.key, a.release_mbid)
 
     # -- core computation ----------------------------------------------------
     def _snapshot(self, year_from: int | None, year_to: int | None):
@@ -214,6 +214,15 @@ class Ranker:
         with self.lock:
             return self.store.restore_album(key)
 
+    def set_year(self, key: str, year: int | None) -> int | None:
+        with self.lock:
+            if self.years is None or key not in self.albums():
+                raise ValueError("Unknown album")
+            if year is not None and not 1900 <= year <= 2100:
+                raise ValueError("Year must be between 1900 and 2100")
+            self.years.set_manual(key, year)
+            return year
+
     def undo(self) -> dict | None:
         with self.lock:
             return self.store.undo_last()
@@ -296,6 +305,10 @@ def make_handler(ranker: Ranker):
                     self._json({"removed": ranker.remove_album(str(body.get("key")))})
                 elif url.path == "/api/restore":
                     self._json({"restored": ranker.restore_album(str(body.get("key")))})
+                elif url.path == "/api/year":
+                    y = body.get("year")
+                    y = int(y) if isinstance(y, (int, str)) and str(y).isdigit() else None
+                    self._json({"year": ranker.set_year(str(body.get("key")), y)})
                 elif url.path == "/api/undo":
                     self._json({"undone": ranker.undo()})
                 else:
