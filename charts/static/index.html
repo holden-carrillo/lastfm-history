@@ -223,7 +223,7 @@ function weekly() {
       el("div", { class: "weekpick" }, step(-1, "←", "Previous week"), select, step(1, "→", "Next week"),
         el("button", { class: "chip", disabled: S.week === last, onclick: () => go({ week: last, sel: null }) }, "Latest"))),
     el("div", { class: "weekly" },
-      el("section", null, list, el("p", { class: "note" }, "Score = plays this week, plus 0.8, 0.6, 0.4, 0.2 and 0.1 of the five weeks before. Weeks run Thursday to Wednesday.")),
+      el("section", null, list, el("p", { class: "note" }, "Score = plays this week, plus half of last week's, plus a fading share of the ten weeks before (0.42 down to 0.08). Weeks run Thursday to Wednesday.")),
       sel == null ? null : detail(S.kind, sel)),
   ];
 }

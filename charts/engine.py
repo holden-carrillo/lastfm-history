@@ -1,9 +1,12 @@
 """Turn the exporter's listens into weekly charts.
 
 A chart week runs Thursday to Wednesday (local time) and is dated by its
-Wednesday. An item's score is a decayed play count over six weeks:
+Wednesday. An item's score is a decayed play count over twelve weeks: this
+week in full, last week at half, then a slow fade (see WEIGHTS).
 
-    this week + 0.8 x last week + 0.6 + 0.4 + 0.2 + 0.1 x five weeks ago
+The big first drop is what lets a new release fall back in its second week: a
+score only rises if plays stay above (1 - second weight) of the week before.
+The long tail keeps the charts from jumping around.
 
 Everything the page shows is computed here, in one pass over listens.db.
 """
@@ -18,7 +21,9 @@ from datetime import date, datetime, timedelta, tzinfo
 from functools import lru_cache
 from pathlib import Path
 
-WEIGHTS = (10, 8, 6, 4, 2, 1)  # tenths, so scores stay exact integers until display
+# Newest week first, in hundredths so scores stay exact integers until display.
+WEIGHTS = (100, 50, 42, 35, 30, 25, 20, 17, 14, 12, 10, 8)
+WARMUP_WEEKS = 6  # history needed before the first chart; older weeks count once they exist
 SIZES = {"songs": 25, "artists": 15, "albums": 20}
 WEDNESDAY = 2
 RECORD_ROWS = 10
@@ -126,7 +131,7 @@ class Builder:
     def weekly(self) -> tuple[list[date], dict[str, list[list[tuple]]]]:
         """Chart dates, and per kind a list of charts of (key, score, plays, previous rank).
 
-        The first chart needs six full weeks of history; the last is the latest
+        The first chart needs WARMUP_WEEKS of history; the last is the latest
         week the export covers to its end. Previous rank is an int, "NEW" for a
         first appearance or "RE" for a return.
         """
@@ -140,7 +145,7 @@ class Builder:
         # The export must reach past Wednesday for that week to be complete.
         end = last_wednesday(self.lib.last.date() - timedelta(days=1))
         # The day of the first listen may be partial, so start with the next full week.
-        first = chart_week(self.lib.days[0][0]) + len(WEIGHTS) * WEEK
+        first = chart_week(self.lib.days[0][0]) + WARMUP_WEEKS * WEEK
         weeks = []
         while first <= end:
             weeks.append(first)
@@ -156,7 +161,7 @@ class Builder:
                         scores[key] += weight * n
                 now = counts[w]
                 top = sorted(scores, key=lambda k: (-scores[k], -now[k], -total[k], names[k], k))[:size]
-                out.append([(k, scores[k] / 10, now[k],
+                out.append([(k, scores[k] / 100, now[k],
                              prev.get(k) or ("RE" if k in seen else "NEW")) for k in top])
                 prev = {k: i for i, k in enumerate(top, 1)}
                 seen.update(top)

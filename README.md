@@ -129,8 +129,10 @@ python3 -m charts        # opens http://127.0.0.1:8766
 
 - **Weekly:** top 25 songs, 15 artists and 20 albums for every week. Click a
   row for its full chart run; <kbd>←</kbd>/<kbd>→</kbd> change the week.
-- **Score:** plays this week, plus 0.8, 0.6, 0.4, 0.2 and 0.1 of the plays in
-  the five weeks before. Weeks run Thursday to Wednesday in your computer's
+- **Score:** plays over twelve weeks, weighted 1, 0.5, 0.42, 0.35, 0.3, 0.25,
+  0.2, 0.17, 0.14, 0.12, 0.1, 0.08 from newest to oldest (`WEIGHTS` in
+  `charts/engine.py`). The drop after the first week lets new releases fall
+  back instead of climbing; the long tail keeps the chart steady. Weeks run Thursday to Wednesday in your computer's
   time zone and are dated by the Wednesday. Only finished weeks are charted,
   and the first chart needs six weeks of history before it.
 - **Movement:** ▲/▼ places since last week, NEW for a first appearance, RE for

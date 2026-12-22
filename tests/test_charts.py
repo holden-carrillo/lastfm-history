@@ -61,13 +61,26 @@ class ChartsTest(unittest.TestCase):
         self.play(week(8) + timedelta(days=1), "a")
         self.assertEqual(self.build()["weeks"][-1], week(8).isoformat())
 
-    def test_score_decays_over_six_weeks(self):
+    def test_score_decays(self):
         for i in range(8):
             self.play(week(i), "steady", n=10)
         self.play(week(8) + timedelta(days=1), "x")
         out = self.build()
-        self.assertEqual(self.chart(out, week(7))[0], ("steady", 31.0, 10, 1))
-        self.assertEqual(self.chart(out, week(8))[0][1:3], (21.0, 0))
+        self.assertEqual(self.chart(out, week(7))[0], ("steady", 31.9, 10, 1))
+        self.assertEqual(self.chart(out, week(8))[0][1:3], (23.3, 0))
+
+    def test_new_release_falls_back_unless_plays_hold_up(self):
+        for i in range(7):
+            self.play(week(i), "filler")
+        self.play(week(7), "fades", n=20)
+        self.play(week(8), "fades", n=9)
+        self.play(week(7), "holds", n=20)
+        self.play(week(8), "holds", n=11)
+        self.play(week(8) + timedelta(days=1), "x")
+        out = self.build()
+        first, second = ({t: s for t, s, *_ in self.chart(out, week(w))} for w in (7, 8))
+        self.assertLess(second["fades"], first["fades"])
+        self.assertGreater(second["holds"], first["holds"])
 
     def test_movement(self):
         for i in range(6):
