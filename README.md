@@ -119,6 +119,35 @@ Options: `--min-plays N`, `--model bt|elo`, `--port N`, `--listens PATH`,
 Album covers come from the Cover Art Archive when ListenBrainz matched the
 release to MusicBrainz; otherwise the card shows a coloured tile.
 
+## Weekly charts
+
+A local web page with your own weekly charts, in the ranker's style.
+
+```bash
+python3 -m charts        # opens http://127.0.0.1:8766
+```
+
+- **Weekly:** top 25 songs, 15 artists and 20 albums for every week. Click a
+  row for its full chart run; <kbd>←</kbd>/<kbd>→</kbd> change the week.
+- **Score:** plays this week, plus 0.8, 0.6, 0.4, 0.2 and 0.1 of the plays in
+  the five weeks before. Weeks run Thursday to Wednesday in your computer's
+  time zone and are dated by the Wednesday. Only finished weeks are charted,
+  and the first chart needs six weeks of history before it.
+- **Movement:** ▲/▼ places since last week, NEW for a first appearance, RE for
+  a return.
+- **Other views:** every run at #1; album, song and artist of the month;
+  artist rankings by quarter (that quarter plus the one before), year and all
+  time; most played songs by release year; and all-time records.
+- **Release years** come from the ranker's cache (`data/album_meta.db`), so
+  that view covers the albums the ranker has looked up.
+- Different spellings of an artist or title count together (accents, case,
+  punctuation, "Travi$"), and "(feat. …)" is ignored when matching songs.
+
+It reads `data/listens.db` and never changes it. Re-run the exporter, then
+reload the page. `--html FILE` writes the whole thing to one file that opens
+without the server. Other options: `--port N`, `--listens PATH`, `--meta PATH`,
+`--no-browser`.
+
 ## Tests
 
 ```bash
