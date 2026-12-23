@@ -1,7 +1,8 @@
 """Turn the exporter's listens into weekly charts.
 
-A chart week runs Thursday to Wednesday (local time) and is dated by its
-Wednesday. An item's score is a decayed play count over twelve weeks: this
+A chart week runs from Thursday 9 PM to the next Thursday 8:59 PM Pacific, so
+it opens when new albums come out (midnight Friday, Eastern), and is dated by
+the Thursday it closes on. An item's score is a decayed play count over twelve weeks: this
 week in full, last week at half, then a slow fade (see WEIGHTS).
 
 The big first drop is what lets a new release fall back in its second week: a
@@ -20,12 +21,15 @@ from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta, tzinfo
 from functools import lru_cache
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 # Newest week first, in hundredths so scores stay exact integers until display.
 WEIGHTS = (100, 50, 42, 35, 30, 25, 20, 17, 14, 12, 10, 8)
 WARMUP_WEEKS = 6  # history needed before the first chart; older weeks count once they exist
 SIZES = {"songs": 25, "artists": 15, "albums": 20}
-WEDNESDAY = 2
+THURSDAY = 3
+# 9 PM Pacific is midnight Eastern all year, so a chart day is an Eastern date.
+CHART_TZ = ZoneInfo("America/New_York")
 RECORD_ROWS = 10
 PERIOD_ROWS = 25
 WEEK = timedelta(days=7)
@@ -48,20 +52,21 @@ def song_title_key(track: str) -> str:
     return norm(_FEAT.sub("", track).strip() or track)
 
 
-def last_wednesday(d: date) -> date:
-    return d - timedelta(days=(d.weekday() - WEDNESDAY) % 7)
+def last_thursday(d: date) -> date:
+    return d - timedelta(days=(d.weekday() - THURSDAY) % 7)
 
 
 def chart_week(d: date) -> date:
-    """The Wednesday that closes the chart week containing `d`."""
-    return d + timedelta(days=(WEDNESDAY - d.weekday()) % 7)
+    """The Thursday that closes the chart week containing chart day `d`."""
+    return d + timedelta(days=(THURSDAY - d.weekday()) % 7)
 
 
 class Library:
     """Listens grouped into songs, artists and albums."""
 
     def __init__(self, db_path: Path, tz: tzinfo | None = None):
-        self.days: list[tuple[date, dict]] = []
+        self.days: list[tuple[date, dict]] = []  # calendar date in `tz`, for months and years
+        self.chart_days: list[date] = []  # same order as `days`
         names = {k: defaultdict(Counter) for k in SIZES}
         mbids: dict[tuple, Counter] = defaultdict(Counter)
         self.total = {k: Counter() for k in SIZES}
@@ -87,6 +92,7 @@ class Library:
                 for kind, key in item.items():
                     self.total[kind][key] += 1
                 self.days.append((self.last.date(), item))
+                self.chart_days.append(datetime.fromtimestamp(uts, CHART_TZ).date())
         finally:
             conn.close()
         self.names = {k: {key: c.most_common(1)[0][0] for key, c in m.items()}
@@ -138,14 +144,14 @@ class Builder:
         if not self.lib.days:
             return [], {k: [] for k in SIZES}
         per_week = {k: defaultdict(Counter) for k in SIZES}
-        for d, item in self.lib.days:
+        for d, (_, item) in zip(self.lib.chart_days, self.lib.days):
             w = chart_week(d)
             for kind, key in item.items():
                 per_week[kind][w][key] += 1
-        # The export must reach past Wednesday for that week to be complete.
-        end = last_wednesday(self.lib.last.date() - timedelta(days=1))
+        # The export must reach past Thursday 9 PM for that week to be complete.
+        end = last_thursday(self.lib.chart_days[-1] - timedelta(days=1))
         # The day of the first listen may be partial, so start with the next full week.
-        first = chart_week(self.lib.days[0][0]) + WARMUP_WEEKS * WEEK
+        first = chart_week(self.lib.chart_days[0]) + WARMUP_WEEKS * WEEK
         weeks = []
         while first <= end:
             weeks.append(first)

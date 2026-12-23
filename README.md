@@ -132,8 +132,9 @@ python3 -m charts        # opens http://127.0.0.1:8766
 - **Score:** plays over twelve weeks, weighted 1, 0.5, 0.42, 0.35, 0.3, 0.25,
   0.2, 0.17, 0.14, 0.12, 0.1, 0.08 from newest to oldest (`WEIGHTS` in
   `charts/engine.py`). The drop after the first week lets new releases fall
-  back instead of climbing; the long tail keeps the chart steady. Weeks run Thursday to Wednesday in your computer's
-  time zone and are dated by the Wednesday. Only finished weeks are charted,
+  back instead of climbing; the long tail keeps the chart steady. Weeks
+  run from Thursday 9 PM to the next Thursday 8:59 PM Pacific, when new albums
+  come out, and are dated by the Thursday they end on. Only finished weeks are charted,
   and the first chart needs six weeks of history before it.
 - **Movement:** ▲/▼ places since last week, NEW for a first appearance, RE for
   a return.

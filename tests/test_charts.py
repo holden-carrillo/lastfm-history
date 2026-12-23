@@ -11,11 +11,11 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import listenbrainz_export as lb  # noqa: E402
-from charts.engine import build_charts, chart_week, last_wednesday, norm, song_title_key  # noqa: E402
+from charts.engine import build_charts, chart_week, last_thursday, norm, song_title_key  # noqa: E402
 from charts.server import Charts, standalone  # noqa: E402
 
 UTC = timezone.utc
-W0 = date(2024, 1, 3)  # a Wednesday
+W0 = date(2024, 1, 4)  # a Thursday
 
 
 def week(n):
@@ -51,12 +51,30 @@ class ChartsTest(unittest.TestCase):
     def test_week_boundaries(self):
         self.assertEqual(chart_week(W0), W0)
         self.assertEqual(chart_week(W0 + timedelta(days=1)), week(1))
-        self.assertEqual(last_wednesday(W0 + timedelta(days=6)), W0)
-        self.assertEqual(last_wednesday(W0), W0)
+        self.assertEqual(last_thursday(W0 + timedelta(days=6)), W0)
+        self.assertEqual(last_thursday(W0), W0)
+
+    def test_week_turns_over_at_9pm_pacific(self):
+        for i in range(8):
+            self.play(week(i), "filler")
+        # 2024-02-22 is in winter time, 2024-07-04 in summer time.
+        for closes, utc_hour in ((week(7), 5), (week(26), 4)):
+            turnover = datetime(closes.year, closes.month, closes.day, tzinfo=UTC) + timedelta(days=1, hours=utc_hour)
+            for name, t in (("before", turnover - timedelta(seconds=1)), ("after", turnover)):
+                self.play(closes, f"{name} {utc_hour}")
+                self.rows[-1]["uts"] = int(t.timestamp())
+        self.play(week(28), "x")
+        out = self.build()
+        for closes, utc_hour in ((week(7), 5), (week(26), 4)):
+            this = {t: n for t, _, n, _ in self.chart(out, closes)}
+            following = {t: n for t, _, n, _ in self.chart(out, closes + timedelta(days=7))}
+            self.assertEqual(this[f"before {utc_hour}"], 1)
+            self.assertNotIn(f"after {utc_hour}", this)
+            self.assertEqual(following[f"after {utc_hour}"], 1)
 
     def test_first_and_last_chart(self):
         self.play(W0, "a")
-        self.play(week(8), "a")  # Wednesday itself: that week isn't finished
+        self.play(week(8), "a")  # Thursday itself: that week isn't finished
         self.assertEqual(self.build()["weeks"], [week(6).isoformat(), week(7).isoformat()])
         self.play(week(8) + timedelta(days=1), "a")
         self.assertEqual(self.build()["weeks"][-1], week(8).isoformat())

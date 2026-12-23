@@ -219,11 +219,11 @@ function weekly() {
       el("span", { class: "num", title: `${plays} play${plays === 1 ? "" : "s"} this week` }, score.toFixed(1))));
   });
   return [
-    el("div", { class: "controls" }, kindChips(), el("h2", null, "Week of " + fmt(D.weeks[S.week], { month: "long", day: "numeric", year: "numeric" })),
+    el("div", { class: "controls" }, kindChips(), el("h2", null, "Week ending " + fmt(D.weeks[S.week], { month: "long", day: "numeric", year: "numeric" })),
       el("div", { class: "weekpick" }, step(-1, "←", "Previous week"), select, step(1, "→", "Next week"),
         el("button", { class: "chip", disabled: S.week === last, onclick: () => go({ week: last, sel: null }) }, "Latest"))),
     el("div", { class: "weekly" },
-      el("section", null, list, el("p", { class: "note" }, "Score = plays this week, plus half of last week's, plus a fading share of the ten weeks before (0.42 down to 0.08). Weeks run Thursday to Wednesday.")),
+      el("section", null, list, el("p", { class: "note" }, "Score = plays this week, plus half of last week's, plus a fading share of the ten weeks before (0.42 down to 0.08). Weeks run Thursday 9 PM to Thursday 8:59 PM Pacific.")),
       sel == null ? null : detail(S.kind, sel)),
   ];
 }
