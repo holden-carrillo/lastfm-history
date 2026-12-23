@@ -119,6 +119,41 @@ Options: `--min-plays N`, `--model bt|elo`, `--port N`, `--listens PATH`,
 Album covers come from the Cover Art Archive when ListenBrainz matched the
 release to MusicBrainz; otherwise the card shows a coloured tile.
 
+## Weekly charts
+
+A local web page with your own weekly charts, in the ranker's style.
+
+```bash
+python3 -m charts        # opens http://127.0.0.1:8766
+```
+
+- **Weekly:** top 25 songs, 15 artists and 20 albums for every week. Click a
+  row for its full chart run; <kbd>←</kbd>/<kbd>→</kbd> change the week.
+- **Score:** plays over twelve weeks, weighted 1, 0.5, 0.42, 0.35, 0.3, 0.25,
+  0.2, 0.17, 0.14, 0.12, 0.1, 0.08 from newest to oldest (`WEIGHTS` in
+  `charts/engine.py`). The drop after the first week lets new releases fall
+  back instead of climbing; the long tail keeps the chart steady. Weeks
+  run from Thursday 9 PM to the next Thursday 8:59 PM Pacific, when new albums
+  come out, and are dated by the Thursday they end on. Only finished weeks are charted,
+  and the first chart needs six weeks of history before it.
+- **Artist pages:** click any artist's name for their run on the artist chart,
+  their albums by placement and by score, and every song that charted, highest
+  peak first, each with its own chart.
+- **Movement:** ▲/▼ places since last week, NEW for a first appearance, RE for
+  a return.
+- **Other views:** every run at #1; album, song and artist of the month;
+  artist rankings by quarter (that quarter plus the one before), year and all
+  time; most played songs by release year; and all-time records.
+- **Release years** come from the ranker's cache (`data/album_meta.db`), so
+  that view covers the albums the ranker has looked up.
+- Different spellings of an artist or title count together (accents, case,
+  punctuation, "Travi$"), and "(feat. …)" is ignored when matching songs.
+
+It reads `data/listens.db` and never changes it. Re-run the exporter, then
+reload the page. `--html FILE` writes the whole thing to one file that opens
+without the server. Other options: `--port N`, `--listens PATH`, `--meta PATH`,
+`--no-browser`.
+
 ## Tests
 
 ```bash
