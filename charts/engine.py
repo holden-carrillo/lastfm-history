@@ -328,6 +328,9 @@ class Builder:
             "listens": len(self.lib.days),
             "updated": self.lib.last.date().isoformat() if self.lib.last else None,
         }
+        for kind in ("songs", "albums"):  # so every artist name on the page has a page to open
+            for key in list(self._index[kind]):
+                self.ref("artists", key[:1])
         out["items"] = self.items
         return out
 

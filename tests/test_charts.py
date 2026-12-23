@@ -100,6 +100,15 @@ class ChartsTest(unittest.TestCase):
         self.assertLess(second["fades"], first["fades"])
         self.assertGreater(second["holds"], first["holds"])
 
+    def test_every_artist_named_has_an_item(self):
+        for i in range(8):
+            for n in range(16):  # sixteen artists for fifteen places
+                self.play(week(i), f"song {n}", artist=f"Artist {n}", album=f"Album {n}", n=20 - n)
+        items = self.build()["items"]
+        named = {it["artist"] for kind in ("songs", "albums") for it in items[kind]}
+        self.assertEqual(len(named), 16)
+        self.assertLessEqual(named, {it["title"] for it in items["artists"]})
+
     def test_movement(self):
         for i in range(6):
             self.play(week(i), "old", n=2)

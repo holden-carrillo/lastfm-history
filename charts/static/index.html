@@ -65,7 +65,8 @@
   .th i { position: absolute; inset: 0; display: grid; place-items: center; font: 600 .34em var(--sans); color: rgba(255,255,255,.92); }
 
   .line { display: grid; align-items: center; width: 100%; text-align: left; background: none; border: 0; border-bottom: 1px solid var(--rule); padding: 8px 6px; }
-  button.line:hover { background: var(--card); }
+  .line.hit { cursor: pointer; }
+  .line.hit:hover { background: var(--card); }
   .line.sel { background: var(--card); box-shadow: inset 3px 0 0 var(--purple); }
   .chart .line { grid-template-columns: 38px 48px 52px minmax(0, 1fr) repeat(3, 60px); gap: 12px; }
   .chart .line.top { padding: 16px 6px; grid-template-columns: 38px 48px 112px minmax(0, 1fr) repeat(3, 60px); }
@@ -120,6 +121,28 @@
   .months .win { display: flex; gap: 12px; align-items: center; min-width: 0; }
   .months .monthhead { font-family: var(--mono); font-size: 12px; color: var(--muted); padding: 10px 6px 4px; }
   @media (max-width: 900px) { .months .month { grid-template-columns: 1fr; gap: 10px; } .months .monthhead { display: none; } }
+  .nm a, .who a { text-decoration: underline; text-decoration-color: var(--field); text-decoration-thickness: 1px; text-underline-offset: 3px; }
+  .nm a.t, .who h2 a { color: inherit; }
+  .nm a:hover, .nm a.t:hover, .who a:hover, .who h2 a:hover { color: var(--purple); text-decoration-color: currentColor; }
+  .nm a.t, .nm a.a, .nm button.t { width: fit-content; max-width: 100%; }
+  .nm button.t { background: none; border: 0; padding: 0; text-align: left; }
+  .artisthead { display: flex; gap: 24px; align-items: center; padding-bottom: 24px; }
+  .artisthead > div { flex: 1; min-width: 0; }
+  .artisthead h2 { font-size: 36px; overflow-wrap: anywhere; outline: none; }
+  .artisthead .facts { grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 12px 16px; margin: 14px 0 0; }
+  @media (max-width: 700px) { .artisthead { display: block; } .artisthead h2 { margin-top: 12px; font-size: 28px; } }
+  .history { border-top: 2px solid var(--ink); padding: 12px 0 36px; }
+  .history > .note { margin: 2px 0 12px; }
+  .history h4 { margin: 24px 0 0; font-family: var(--sans); font-weight: 600; font-size: 15px; }
+  .albumkey { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr)); gap: 0 32px; }
+  .albumkey .line { grid-template-columns: 14px 40px minmax(0, 1fr) auto; gap: 12px; }
+  .albumkey .line.sel { box-shadow: none; }
+  .albumkey .key { height: 4px; border-radius: 2px; }
+  .albumkey .num small { display: block; font-size: 12px; color: var(--muted); }
+  .songs { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: 32px 40px; }
+  .songs article { min-width: 0; }
+  .songs .line { grid-template-columns: 48px minmax(0, 1fr) auto; gap: 12px; }
+  .tip b { display: block; font-weight: 500; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
   .empty { color: var(--muted); padding: 28px 0; max-width: 60ch; }
 </style>
 </head>
@@ -136,10 +159,11 @@
 <script>
 "use strict";
 const VIEWS = [["weekly", "Weekly"], ["ones", "Number ones"], ["months", "Monthly"], ["artists", "Artist rankings"], ["years", "By release year"], ["records", "Records"]];
+const SIZES = { songs: 25, artists: 15, albums: 20 };
 const KINDS = { songs: "Songs", artists: "Artists", albums: "Albums" };
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 let D, hist = {};
-const S = { view: "weekly", kind: "songs", week: 0, sel: null, group: "quarter", period: null, year: null };
+const S = { view: "weekly", kind: "songs", week: 0, sel: null, group: "quarter", period: null, year: null, artist: null };
 
 function el(tag, props, ...kids) {
   const e = document.createElement(tag);
@@ -174,10 +198,14 @@ function cover(it, size) {
   }
   return e;
 }
-function names(it, sub) {
-  return el("span", { class: "nm" }, el("span", { class: "t", title: it.title }, it.title),
-    sub || it.artist ? el("span", { class: "a" }, sub || it.artist) : null);
+const artistLink = (name, cls) => el("a", { class: cls, href: "#artist/" + encodeURIComponent(name), title: `Open ${name}'s page` }, name);
+/* An item's title over its artist (or `sub`). Artist names link to their page; other titles are buttons when the row can be opened. */
+function names(kind, it, sub, can, pressed) {
+  const title = kind === "artists" ? artistLink(it.title, "t") : el(can ? "button" : "span", { class: "t", title: it.title, "aria-pressed": pressed == null ? null : String(pressed) }, it.title);
+  return el("span", { class: "nm" }, title, sub ? el("span", { class: "a" }, sub) : it.artist ? artistLink(it.artist, "a") : null);
 }
+/* A list row. Clicking anywhere but an artist link runs `act`; the title button makes the same click from the keyboard. */
+const row = (cls, act, ...kids) => el("div", { class: "line " + cls + (act ? " hit" : ""), onclick: act ? (e) => { if (!e.target.closest("a")) act(); } : null }, ...kids);
 function move(rank, prev) {
   if (prev === "NEW" || prev === "RE") return el("span", { class: "mv tag", title: prev === "NEW" ? "First time on the chart" : "Back on the chart" }, prev);
   const d = prev == null ? 0 : prev - rank;
@@ -190,11 +218,11 @@ function chips(options, current, pick, label) {
 }
 const kindChips = () => chips(Object.entries(KINDS), S.kind, (k) => go({ kind: k, sel: null }), "Chart");
 
-/* every charting week of every item: hist[kind][item] = [[week, rank], ...] */
+/* every charting week of every item: hist[kind][item] = [[week, rank, score], ...] */
 function index() {
   for (const kind in KINDS) {
     const m = hist[kind] = new Map();
-    D.charts[kind].forEach((chart, w) => chart.forEach((r, i) => { if (!m.has(r[0])) m.set(r[0], []); m.get(r[0]).push([w, i + 1]); }));
+    D.charts[kind].forEach((chart, w) => chart.forEach((r, i) => { if (!m.has(r[0])) m.set(r[0], []); m.get(r[0]).push([w, i + 1, r[1]]); }));
   }
 }
 
@@ -213,8 +241,8 @@ function weekly() {
     el("span", { class: "num opt" }, "Peak"), el("span", { class: "num opt" }, "Weeks"), el("span", { class: "num" }, "Score")));
   chart.forEach(([i, score, plays, prev], n) => {
     const it = item(S.kind, i), past = hist[S.kind].get(i).filter(([w]) => w <= S.week);
-    list.append(el("button", { class: "line" + (n ? "" : " top") + (i === sel ? " sel" : ""), "aria-pressed": String(i === sel), onclick: () => pick(i) },
-      el("span", { class: "rk" }, n + 1), move(n + 1, prev), cover(it, n ? 52 : 112), names(it, S.kind === "artists" ? `${plays} play${plays === 1 ? "" : "s"} this week` : null),
+    list.append(row((n ? "" : "top") + (i === sel ? " sel" : ""), () => pick(i),
+      el("span", { class: "rk" }, n + 1), move(n + 1, prev), cover(it, n ? 52 : 112), names(S.kind, it, S.kind === "artists" ? `${plays} play${plays === 1 ? "" : "s"} this week` : null, true, i === sel),
       el("span", { class: "num opt" }, Math.min(...past.map((p) => p[1]))), el("span", { class: "num opt" }, past.length),
       el("span", { class: "num", title: `${plays} play${plays === 1 ? "" : "s"} this week` }, score.toFixed(1))));
   });
@@ -237,50 +265,146 @@ function detail(kind, i) {
   const it = item(kind, i), h = hist[kind].get(i), peak = Math.min(...h.map((p) => p[1]));
   const fact = (k, v) => el("div", null, el("dt", null, k), el("dd", null, v));
   return el("aside", { class: "detail", "aria-label": "Chart history" },
-    el("div", { class: "who" }, cover(it, 96), el("div", null, el("h2", null, it.title), it.artist ? el("span", { class: "a" }, it.artist) : null,
+    el("div", { class: "who" }, cover(it, 96), el("div", null, el("h2", null, it.artist ? it.title : artistLink(it.title)), it.artist ? artistLink(it.artist, "a") : null,
       it.album && it.album !== it.title ? el("span", { class: "a" }, it.album) : null)),
     el("dl", { class: "facts" }, fact("Peak", "#" + peak), fact("Weeks", h.length), fact("At #1", h.filter((p) => p[1] === 1).length), fact("All plays", num(it.plays))),
-    el("h3", null, "Chart run"), runChart(kind, h));
+    el("h3", null, "Chart run"), runChart(kind, i), el("p", { class: "note" }, "Click a point to open that week."));
 }
 
-function runChart(kind, h) {
-  const W = 400, H = 210, L = 30, R = 10, T = 12, B = 26, size = kind === "songs" ? 25 : kind === "artists" ? 15 : 20;
-  const a = h[0][0], z = h[h.length - 1][0], pad = Math.max(1, Math.ceil((8 - (z - a)) / 2)), lo = a - pad, hi = z + pad;
-  const x = (w) => L + ((w - lo) / (hi - lo)) * (W - L - R), y = (r) => T + ((r - 1) / (size - 1)) * (H - T - B);
-  const g = svg("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": `Rank by week, from ${fmt(D.weeks[a])} to ${fmt(D.weeks[z])}` });
+/* One line chart for every history on the page.
+   lines: [{ kind, i, color, h: [[week, rank, score], ...] }], best first.
+   o: W, H, lo/hi (week range), by "rank" or "score", wide (ticks along the x axis), named (name in tooltip), onfocus. */
+function plot(lines, o) {
+  const { W, H, lo, hi, by = "rank" } = o, L = o.wide ? 40 : 30, R = 10, T = 12, B = 26;
+  const col = by === "score" ? 2 : 1, size = SIZES[lines[0].kind];
+  const all = lines.flatMap((l) => l.h), a = Math.min(...all.map((p) => p[0])), z = Math.max(...all.map((p) => p[0]));
+  let ticks = [1, 5, 10, 15, 20, 25].filter((r) => r <= size), max = 0;
+  if (by === "score") {
+    const top = Math.max(...all.map((p) => p[2])), mag = 10 ** Math.floor(Math.log10(top / 4)), step = [1, 2, 5, 10].map((m) => m * mag).find((m) => m * 4 >= top);
+    ticks = [0, 1, 2, 3, 4].map((n) => n * step).filter((v, n, t) => !n || t[n - 1] < top);
+    max = ticks[ticks.length - 1];
+  }
+  const x = (w) => L + ((w - lo) / (hi - lo)) * (W - L - R);
+  const y = (v) => T + (by === "score" ? 1 - v / max : (v - 1) / (size - 1)) * (H - T - B);
+  const what = lines.length > 1 ? "Albums" : item(lines[0].kind, lines[0].i).title;
+  const g = svg("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": `${what}: ${by} by week, from ${fmt(D.weeks[a])} to ${fmt(D.weeks[z])}` });
   const text = (tx, ty, s, anchor) => { const t = svg("text", { x: tx, y: ty, "text-anchor": anchor }); t.textContent = s; g.append(t); };
-  for (const r of [1, 5, 10, 15, 20, 25].filter((r) => r <= size)) {
-    g.append(svg("line", { x1: L, x2: W - R, y1: y(r), y2: y(r), stroke: "#DEDAE3", "stroke-width": 1 }));
-    text(L - 8, y(r) + 4, r, "end");
+  for (const v of ticks) {
+    g.append(svg("line", { x1: L, x2: W - R, y1: y(v), y2: y(v), stroke: "#DEDAE3", "stroke-width": 1 }));
+    text(L - 8, y(v) + 4, num(v), "end");
   }
   const short = { month: "short", year: "numeric" };
-  if (x(z) - x(a) > 130) { text(x(a), H - 6, fmt(D.weeks[a], short), x(a) < 70 ? "start" : "middle"); text(x(z), H - 6, fmt(D.weeks[z], short), x(z) > W - 60 ? "end" : "middle"); }
+  if (o.wide) {
+    let from = -Infinity;
+    const years = hi - lo > 80;
+    for (let w = Math.max(1, Math.ceil(lo)); w <= Math.min(hi, D.weeks.length - 1); w++) {
+      const now = D.weeks[w], was = D.weeks[w - 1];
+      if (now.slice(0, years ? 4 : 7) === was.slice(0, years ? 4 : 7)) continue;
+      g.append(svg("line", { x1: x(w), x2: x(w), y1: T, y2: H - B + 4, stroke: "#DEDAE3", "stroke-width": 1 }));
+      if (x(w) - from > 76 && x(w) < W - 40) { text(x(w), H - 6, years ? now.slice(0, 4) : fmt(now, short), "middle"); from = x(w); }
+    }
+  } else if (x(z) - x(a) > 130) { text(x(a), H - 6, fmt(D.weeks[a], short), x(a) < 70 ? "start" : "middle"); text(x(z), H - 6, fmt(D.weeks[z], short), x(z) > W - 60 ? "end" : "middle"); }
   else text((x(a) + x(z)) / 2, H - 6, fmt(D.weeks[a]) + (z > a ? " – " + fmt(D.weeks[z]) : ""), "middle");
-  let d = "";
-  h.forEach(([w, r], n) => { d += (n && h[n - 1][0] === w - 1 ? "L" : "M") + x(w).toFixed(1) + " " + y(r).toFixed(1); });
-  g.append(svg("path", { d, fill: "none", stroke: "#6D3FD9", "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round" }));
-  h.forEach(([w, r], n) => { // weeks with no neighbour have no line, so mark them
-    if (h[n - 1]?.[0] !== w - 1 && h[n + 1]?.[0] !== w + 1) g.append(svg("circle", { cx: x(w), cy: y(r), r: 3, fill: "#6D3FD9" }));
-  });
-  const dot = svg("circle", { r: 5, fill: "#6D3FD9", stroke: "#F3F2F5", "stroke-width": 2 }), tip = el("div", { class: "tip" });
+  const groups = new Map();
+  for (const l of [...lines].reverse()) { // best last, so it is drawn on top
+    const q = svg("g", {}), h = l.h;
+    let d = "";
+    h.forEach((p, n) => { d += (n && h[n - 1][0] === p[0] - 1 ? "L" : "M") + x(p[0]).toFixed(1) + " " + y(p[col]).toFixed(1); });
+    q.append(svg("path", { d, fill: "none", stroke: l.color, "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round" }));
+    h.forEach((p, n) => { // weeks with no neighbour have no line, so mark them
+      if (h[n - 1]?.[0] !== p[0] - 1 && h[n + 1]?.[0] !== p[0] + 1) q.append(svg("circle", { cx: x(p[0]), cy: y(p[col]), r: 3, fill: l.color }));
+    });
+    groups.set(l.i, q);
+    g.append(q);
+  }
+  const dot = svg("circle", { r: 5, stroke: "#F3F2F5", "stroke-width": 2 }), tip = el("div", { class: "tip" });
   g.append(dot);
-  const now = h.find((p) => p[0] === S.week);
-  const show = (p) => {
-    dot.style.display = p ? "" : "none"; tip.hidden = !p;
-    if (!p) return;
-    dot.setAttribute("cx", x(p[0])); dot.setAttribute("cy", y(p[1]));
-    tip.textContent = `#${p[1]} · ${fmt(D.weeks[p[0]])}`;
-    tip.style.left = Math.min(80, Math.max(20, (x(p[0]) / W) * 100)) + "%"; tip.style.top = (y(p[1]) / H) * 100 + "%";
+  const focus = (i) => groups.forEach((q, k) => { q.style.opacity = i == null || k === i ? "" : ".15"; });
+  const show = (hit) => {
+    dot.style.display = hit ? "" : "none"; tip.hidden = !hit;
+    if (!hit) return;
+    const [l, p] = hit;
+    dot.setAttribute("fill", l.color); dot.setAttribute("cx", x(p[0])); dot.setAttribute("cy", y(p[col]));
+    tip.replaceChildren(...(o.named ? [el("b", null, item(l.kind, l.i).title)] : []), `#${p[1]} · ${by === "score" ? p[2].toFixed(1) + " · " : ""}${fmt(D.weeks[p[0]])}`);
+    const px = (x(p[0]) / W) * 100, edge = o.wide && W > 700 ? 12 : 30;
+    tip.style.left = Math.min(100 - edge, Math.max(edge, px)) + "%"; tip.style.top = (y(p[col]) / H) * 100 + "%";
   };
-  const rest = () => { show(now); tip.hidden = true; };
-  const near = (e) => { const b = g.getBoundingClientRect(), w = lo + (((e.clientX - b.left) / b.width) * W - L) / (W - L - R) * (hi - lo);
-    return h.reduce((m, p) => (Math.abs(p[0] - w) < Math.abs(m[0] - w) ? p : m)); };
-  g.addEventListener("pointermove", (e) => show(near(e)));
+  const shown = S.view === "weekly" && lines[0].h.find((p) => p[0] === S.week);
+  const rest = () => { show(shown ? [lines[0], shown] : null); tip.hidden = true; if (o.onfocus) o.onfocus(null); };
+  const near = (e) => {
+    const b = g.getBoundingClientRect(), mx = ((e.clientX - b.left) / b.width) * W, my = ((e.clientY - b.top) / b.height) * H;
+    let best, far = Infinity;
+    for (const l of lines) for (const p of l.h) {
+      // with one line only the week matters; with several, the closest point wins
+      const dist = (x(p[0]) - mx) ** 2 + (lines.length > 1 ? (y(p[col]) - my) ** 2 : 0);
+      if (dist < far) { far = dist; best = [l, p]; }
+    }
+    return best;
+  };
+  g.addEventListener("pointermove", (e) => { const hit = near(e); show(hit); if (o.onfocus) o.onfocus(hit[0].i); });
   g.addEventListener("pointerleave", rest);
-  g.addEventListener("click", (e) => go({ week: near(e)[0] }));
-  g.style.cursor = "pointer";
-  rest();
-  return el("div", null, el("div", { class: "run" }, g, tip), el("p", { class: "note" }, "Click a point to open that week."));
+  g.addEventListener("click", (e) => { const [l, p] = near(e); go({ view: "weekly", kind: l.kind, sel: l.i, week: p[0] }); });
+  show(shown ? [lines[0], shown] : null); tip.hidden = true;
+  return { node: el("div", { class: "run" }, g, tip), focus };
+}
+function runChart(kind, i, H = 210) { // one item, zoomed to its own run
+  const h = hist[kind].get(i), a = h[0][0], z = h[h.length - 1][0], pad = Math.max(1, Math.ceil((8 - (z - a)) / 2));
+  return plot([{ kind, i, h, color: "#6D3FD9" }], { W: 400, H, lo: a - pad, hi: z + pad }).node;
+}
+
+/* ---- artist page ---- */
+const LINES = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"], OTHER = "#A39DAE";
+const weeks = (n) => n + (n === 1 ? " week" : " weeks");
+function summary(kind, i) {
+  const h = hist[kind].get(i), peak = Math.min(...h.map((p) => p[1]));
+  return { i, h, it: item(kind, i), peak, at: h.filter((p) => p[1] === peak).length, best: Math.max(...h.map((p) => p[2])) };
+}
+const charted = (kind, name) => [...hist[kind].keys()].filter((i) => item(kind, i).artist === name).map((i) => summary(kind, i));
+
+function artist() {
+  const me = D.items.artists.findIndex((it) => it.title === S.artist);
+  if (me < 0) return [el("p", { class: "empty" }, `No charted artist called "${S.artist}".`)];
+  const it = item("artists", me), own = hist.artists.get(me);
+  const albums = charted("albums", it.title).sort((a, b) => b.h.length - a.h.length || a.peak - b.peak || a.it.title.localeCompare(b.it.title));
+  const songs = charted("songs", it.title).sort((a, b) => a.peak - b.peak || b.at - a.at || b.h.length - a.h.length || a.it.title.localeCompare(b.it.title));
+  const fact = (k, v) => el("div", null, el("dt", null, k), el("dd", null, v));
+  const out = [el("div", { class: "artisthead" }, cover(it, 112), el("div", null, el("h2", { tabindex: "-1" }, it.title), el("dl", { class: "facts" },
+    fact("Artist peak", own ? "#" + summary("artists", me).peak : "–"), fact("Weeks on chart", own ? own.length : 0), fact("Weeks at #1", own ? own.filter((p) => p[1] === 1).length : 0),
+    fact("Songs charted", songs.length), fact("#1 songs", songs.filter((s) => s.peak === 1).length), fact("Albums charted", albums.length),
+    fact("#1 albums", albums.filter((s) => s.peak === 1).length), fact("All plays", num(it.plays)))))];
+
+  // The artist and album charts share one time axis so they can be read together.
+  const span = [...(own || []), ...albums.flatMap((s) => s.h)].map((p) => p[0]);
+  const lo = Math.min(...span), hi = Math.max(...span), pad = Math.max(1, (hi - lo) * .01, (12 - (hi - lo)) / 2);
+  const main = document.getElementById("main"), css = getComputedStyle(main);
+  const W = Math.max(280, main.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight));
+  const wide = { W, lo: lo - pad, hi: hi + pad, wide: true };
+  const section = (title, note, ...kids) => out.push(el("section", { class: "history" }, el("h3", null, title), el("p", { class: "note" }, note), ...kids));
+
+  section("Artist chart", own ? "Weekly placement among your top 15 artists. Click any point to open that week." : "Hasn't reached your weekly top 15 artists.",
+    own ? plot([{ kind: "artists", i: me, h: own, color: "#6D3FD9" }], { ...wide, H: 240 }).node : null);
+
+  if (albums.length) {
+    const lines = albums.map((s, n) => ({ kind: "albums", i: s.i, h: s.h, color: LINES[n] || OTHER }));
+    const rows = new Map(), charts = [];
+    const onfocus = (i) => { charts.forEach((c) => c.focus(i)); rows.forEach((r, k) => r.classList.toggle("sel", k === i)); };
+    charts.push(plot(lines, { ...wide, H: 300, named: true, onfocus }), plot(lines, { ...wide, H: 300, by: "score", named: true, onfocus }));
+    const list = el("div", { class: "albumkey" });
+    lines.forEach((l, n) => {
+      const s = albums[n], r = row("", () => open("albums", s.i), el("i", { class: "key", style: `background:${l.color}` }), cover(s.it, 40),
+        names("albums", s.it, `Peak #${s.peak} for ${weeks(s.at)}`, true), el("span", { class: "num" }, weeks(s.h.length), el("small", null, "best score " + s.best.toFixed(1))));
+      r.addEventListener("pointerenter", () => onfocus(s.i)); r.addEventListener("pointerleave", () => onfocus(null));
+      r.addEventListener("focusin", () => onfocus(s.i)); r.addEventListener("focusout", () => onfocus(null));
+      rows.set(s.i, r); list.append(r);
+    });
+    section("Album chart", "Weeks each album spent in your top 20. Point at an album to pick out its line." + (albums.length > LINES.length ? ` The ${LINES.length} longest-charting albums are colored; the rest are gray.` : ""),
+      list, el("h4", null, "By placement"), charts[0].node, el("h4", null, "By score"), charts[1].node);
+  } else section("Album chart", "No albums have reached your weekly top 20.");
+
+  if (songs.length) section(`${songs.length} song${songs.length === 1 ? "" : "s"} charted`, "Highest peak first. Each chart covers that song's own run.", el("div", { class: "songs" }, ...songs.map((s) =>
+    el("article", null, row("", () => open("songs", s.i), cover(s.it, 48), names("songs", s.it, `${weeks(s.at)} at peak · ${weeks(s.h.length)} on chart`, true), el("span", { class: "rk" }, "#" + s.peak)), runChart("songs", s.i, 160)))));
+  else section("Songs", "No songs have reached your weekly top 25.");
+  return out;
 }
 
 /* ---- other views ---- */
@@ -290,8 +414,8 @@ const open = (kind, i, week) => {
 };
 function entry(kind, i, rank, value, small, week, moved) {
   const it = item(kind, i), can = hist[kind].has(i);
-  return el(can ? "button" : "div", { class: "line" + (moved ? " moved" : ""), onclick: can ? () => open(kind, i, week) : null },
-    el("span", { class: "rk" }, rank), moved || null, cover(it, 40), names(it), el("span", { class: "num" }, value, small ? el("small", null, small) : null));
+  return row(moved ? "moved" : "", can ? () => open(kind, i, week) : null,
+    el("span", { class: "rk" }, rank), moved || null, cover(it, 40), names(kind, it, null, can), el("span", { class: "num" }, value, small ? el("small", null, small) : null));
 }
 
 function ones() {
@@ -301,8 +425,8 @@ function ones() {
     const from = D.weeks[r.start];
     if (from.slice(0, 4) !== y) { y = from.slice(0, 4); box.append(el("h3", null, y)); }
     const it = item(S.kind, r.item);
-    box.append(el("button", { class: "line", onclick: () => open(S.kind, r.item, r.start) }, el("span", { class: "note" }, fmt(from, { month: "short", day: "numeric" })),
-      cover(it, 48), names(it), el("span", { class: "bar" }, el("i", { style: `width:${(r.weeks / max) * 70}%` }), r.weeks + " wk")));
+    box.append(row("", () => open(S.kind, r.item, r.start), el("span", { class: "note" }, fmt(from, { month: "short", day: "numeric" })),
+      cover(it, 48), names(S.kind, it, null, true), el("span", { class: "bar" }, el("i", { style: `width:${(r.weeks / max) * 70}%` }), r.weeks + " wk")));
   }
   return [el("div", { class: "controls" }, kindChips(), el("h2", null, `${runs.length} runs at #1`)), box];
 }
@@ -320,7 +444,7 @@ function months() {
         if (!m[k]) return el("span");
         const it = item(k, m[k].item), extra = `${m[k].plays} plays` + (m[k].nth > 1 ? ` · ${ordinal(m[k].nth)} win` : "");
         return el("div", { class: "win", title: m[k].nth > 1 ? `${it.artist || it.title}'s ${ordinal(m[k].nth)} ${k.slice(0, -1)} of the month` : null }, cover(it, 52),
-          el("span", { class: "nm" }, names(it), el("span", { class: "note" }, extra)));
+          el("span", { class: "nm" }, names(k, it), el("span", { class: "note" }, extra)));
       })));
   }
   return [el("div", { class: "controls" }, el("h2", null, "Most played each month")), box];
@@ -354,12 +478,16 @@ function records() {
 }
 
 /* ---- shell ---- */
-function save() {
-  const p = { weekly: [S.kind, D.weeks[S.week]], ones: [S.kind], artists: [S.group], years: S.year ? [S.year] : [] }[S.view] || [];
-  history.replaceState(null, "", "#" + [S.view, ...p].join("/"));
+function save(push) { // each view change is a step in the browser's history, so Back works
+  const p = { weekly: [S.kind, D.weeks[S.week]], ones: [S.kind], artists: [S.group], years: S.year ? [S.year] : [], artist: [encodeURIComponent(S.artist)] }[S.view] || [];
+  history[push ? "pushState" : "replaceState"]({ ...S }, "", "#" + [S.view, ...p].join("/"));
 }
 function restore() {
   const [view, a, b] = location.hash.slice(1).split("/");
+  if (view === "artist" && a) {
+    try { S.artist = decodeURIComponent(a); S.view = view; } catch { /* malformed link: stay put */ }
+    return;
+  }
   if (VIEWS.some(([v]) => v === view)) S.view = view;
   if (KINDS[a]) S.kind = a;
   if (view === "artists" && ["quarter", "year", "all"].includes(a)) S.group = a;
@@ -369,18 +497,27 @@ function restore() {
 function go(change) {
   const top = "view" in change && change.view !== S.view;
   Object.assign(S, change);
-  render();
+  render(top);
   if (top) scrollTo(0, 0);
 }
-function render() {
+function render(push) {
   const focus = document.activeElement?.getAttribute?.("aria-label");
   document.getElementById("nav").replaceChildren(...VIEWS.map(([v, t]) => el("button", { "aria-current": v === S.view ? "page" : null, onclick: () => go({ view: v, sel: null }) }, t)));
   const none = !D.weeks.length;
   document.getElementById("main").replaceChildren(...(none ? [el("p", { class: "empty" }, "Charts need at least seven weeks of listens. Run listenbrainz_export.py again once you have more history.")]
-    : { weekly, ones, months, artists, years, records }[S.view]()));
+    : { weekly, ones, months, artists, years, records, artist }[S.view]()));
   if (focus) document.querySelector(`main [aria-label="${CSS.escape(focus)}"]`)?.focus?.({ preventScroll: true });
-  if (!none) save();
+  document.title = (S.view === "artist" ? S.artist + " · " : "") + "Weekly Charts";
+  if (!none) save(push);
 }
+addEventListener("popstate", (e) => { // Back and Forward carry their state; a followed artist link doesn't
+  if (!D) return;
+  if (e.state) { Object.assign(S, e.state); return render(); }
+  restore(); render(); scrollTo(0, 0);
+  if (S.view === "artist") document.querySelector(".artisthead h2")?.focus({ preventScroll: true });
+});
+let width = innerWidth;
+addEventListener("resize", () => { if (D && S.view === "artist" && innerWidth !== width) render(); width = innerWidth; }); // its charts are drawn to fit
 document.addEventListener("keydown", (e) => {
   if (S.view !== "weekly" || !D || e.metaKey || e.ctrlKey || e.altKey || e.target.tagName === "SELECT") return;
   const d = { ArrowLeft: -1, ArrowRight: 1 }[e.key], w = S.week + d;

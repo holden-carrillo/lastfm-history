@@ -136,6 +136,9 @@ python3 -m charts        # opens http://127.0.0.1:8766
   run from Thursday 9 PM to the next Thursday 8:59 PM Pacific, when new albums
   come out, and are dated by the Thursday they end on. Only finished weeks are charted,
   and the first chart needs six weeks of history before it.
+- **Artist pages:** click any artist's name for their run on the artist chart,
+  their albums by placement and by score, and every song that charted, highest
+  peak first, each with its own chart.
 - **Movement:** ▲/▼ places since last week, NEW for a first appearance, RE for
   a return.
 - **Other views:** every run at #1; album, song and artist of the month;
